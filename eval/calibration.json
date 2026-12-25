@@ -12,7 +12,19 @@
     "How does a chat message get from one client to the others?",
     "What does a client send when it reconnects to the chat server?",
     "Why do I get different answers from a model at temperature 0?",
-    "Can I budget a prompt with another model's token count?"
+    "Can I budget a prompt with another model's token count?",
+    "When are Priya's office hours?",
+    "How many points are the tests worth in an assignment?",
+    "What happens after a second academic integrity violation?",
+    "Which index does PostgreSQL not create for me?",
+    "Why should I not keep a session id in localStorage?",
+    "How big can one WebSocket message be?",
+    "What coverage does CI need for the dashboard?",
+    "How long does the final exam take?",
+    "I pushed an API key by accident. What do I do first?",
+    "Can I send the same POST twice without creating two records?",
+    "Our provider limit is used up. When does it reset?",
+    "Is there a makeup quiz if I was sick?"
   ],
   "out_of_scope": [
     "What is the best pizza topping?",
@@ -24,6 +36,12 @@
     "How much does a monthly bus pass cost?",
     "What time does the library close?",
     "How do I train for a marathon?",
-    "What is the meaning of life?"
+    "What is the meaning of life?",
+    "How do I apply for financial aid?",
+    "Which dining hall is open on Sunday?",
+    "How do I change my major?",
+    "What is the best laptop for video games?",
+    "How do I write a cover letter?",
+    "When does the campus gym open?"
   ]
 }

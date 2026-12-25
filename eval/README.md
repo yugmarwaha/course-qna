@@ -8,8 +8,9 @@ runs the full pipeline and writes no posts.
 
 | Path | What it is |
 |---|---|
-| `sample_data/` | A small synthetic corpus for a fictional course: a syllabus and a schedule page (HTML), Markdown docs from two assignment repositories and a three-page lecture PDF. |
-| `ground_truth.json` | 14 questions, each with the expected source and (for 13 of them) an expected answer from `sample_data/` or from the threads seeded by `scripts/seed_demo.py`. Question `q14` is out of scope on purpose: the pipeline should return no match instead of guessing. |
+| `sample_data/` | An invented course, "Web Application Development": a syllabus and a schedule page (HTML), lecture notes (Markdown and two PDFs), docs for two assignment projects and four student guides. |
+| `sample_data/threads.json` | 12 invented Q&A threads for the same course. `scripts/seed_demo.py` does not read this file yet; that change is part of the OpenAI plan in `docs/design-rag.md`. |
+| `ground_truth.json` | 28 questions. 25 have an expected source and an expected answer, from `sample_data/` or from the threads seeded by `scripts/seed_demo.py`. Question `q14` is out of scope on purpose: the pipeline should return no match instead of guessing. `q27` and `q28` are hard negatives: they use words from the course, but nothing answers them. |
 | `calibration.json` | A separate set of in-scope and out-of-scope questions for picking the similarity threshold, so the threshold is not tuned on the test set. |
 | `configs.example.json` | A template with a baseline configuration and one comparison per axis. Copy it to `configs.json` (ignored by Git) and edit it. |
 | `compare_harness.py` | Queries (never ingests) every question against the baseline, then against each one-axis comparison, and writes `report.json` and `report.md` (both ignored by Git). |

@@ -113,6 +113,120 @@
       "expected_source_section": null,
       "expected_answer": null,
       "notes": "Deliberately out of scope: nothing in the ingested content is relevant. A correctly configured pipeline should return matched: false, not a forced guess."
+    },
+    {
+      "id": "q15",
+      "question": "How long do I have to ask for a regrade, and can my score go down?",
+      "resource_type": "syllabus",
+      "expected_source": "eval/sample_data/web/syllabus.html",
+      "expected_source_section": "Regrade Requests",
+      "expected_answer": "Within 7 days after the score is posted. The whole assignment may be scored again, so the score can go down."
+    },
+    {
+      "id": "q16",
+      "question": "If our group uses a grace day, who pays for it?",
+      "resource_type": "syllabus",
+      "expected_source": "eval/sample_data/web/syllabus.html",
+      "expected_source_section": "Group Work",
+      "expected_answer": "Every member of the group spends one grace day."
+    },
+    {
+      "id": "q17",
+      "question": "Is there a lab in week 8?",
+      "resource_type": "schedule",
+      "expected_source": "eval/sample_data/web/schedule.html",
+      "expected_source_section": "Week 8",
+      "expected_answer": "No. The lab time is used for group check-in meetings with a teaching assistant."
+    },
+    {
+      "id": "q18",
+      "question": "Why does fetch not throw an error when the server returns a 404?",
+      "resource_type": "repo_markdown",
+      "expected_source": "eval/sample_data/repo/lecture-notes/week-02-javascript-and-dom.md",
+      "expected_source_section": "fetch does not reject on HTTP errors",
+      "expected_answer": "fetch rejects only when the network fails. A 404 still fulfills the promise, so check response.ok."
+    },
+    {
+      "id": "q19",
+      "question": "How can I rename a database column with no downtime?",
+      "resource_type": "repo_markdown",
+      "expected_source": "eval/sample_data/repo/lecture-notes/week-07-databases.md",
+      "expected_source_section": "Migrations",
+      "expected_answer": "Add the new column, write to both and copy the old values, read from the new column, then drop the old column in a later release."
+    },
+    {
+      "id": "q20",
+      "question": "Why must a liveness check not query the database?",
+      "resource_type": "repo_markdown",
+      "expected_source": "eval/sample_data/repo/lecture-notes/week-09-deployment.md",
+      "expected_source_section": "Health checks",
+      "expected_answer": "A slow database would restart every web process at the same time and make the problem worse."
+    },
+    {
+      "id": "q21",
+      "question": "How long does the weather proxy cache a forecast?",
+      "resource_type": "repo_markdown",
+      "expected_source": "eval/sample_data/repo/weather-dashboard/docs/api.md",
+      "expected_source_section": "Caching",
+      "expected_answer": "10 minutes. The current weather is cached for 2 minutes."
+    },
+    {
+      "id": "q22",
+      "question": "What does WebSocket close code 4001 mean, and should the client reconnect?",
+      "resource_type": "repo_markdown",
+      "expected_source": "eval/sample_data/repo/chat-server/docs/protocol.md",
+      "expected_source_section": "Close codes",
+      "expected_answer": "The session is not valid. The client should not reconnect; the user must log in again."
+    },
+    {
+      "id": "q23",
+      "question": "Are we allowed to use Socket.IO for the Chat Server?",
+      "resource_type": "repo_markdown",
+      "expected_source": "eval/sample_data/repo/chat-server/docs/faq.md",
+      "expected_source_section": "Can we use Socket.IO?",
+      "expected_answer": "No. Use the ws package, because Socket.IO hides the protocol."
+    },
+    {
+      "id": "q24",
+      "question": "Which commit gets scored if we forget to push the tag?",
+      "resource_type": "repo_markdown",
+      "expected_source": "eval/sample_data/repo/guides/git-workflow.md",
+      "expected_source_section": "Submitting an assignment",
+      "expected_answer": "The last commit on main before the deadline."
+    },
+    {
+      "id": "q25",
+      "question": "I changed POSTGRES_PASSWORD in .env but login still fails. Why?",
+      "resource_type": "repo_markdown",
+      "expected_source": "eval/sample_data/repo/guides/troubleshooting.md",
+      "expected_source_section": "The Chat Server cannot reach PostgreSQL",
+      "expected_answer": "PostgreSQL reads POSTGRES_PASSWORD only when it creates an empty data directory. Change the password with ALTER USER, or delete the volume, which deletes all local messages."
+    },
+    {
+      "id": "q26",
+      "question": "What is the difference between a 401 and a 403 response?",
+      "resource_type": "repo_pdf",
+      "expected_source": "eval/sample_data/repo/lecture-notes/http-and-rest.pdf",
+      "expected_source_section": "Status Codes You Will Use",
+      "expected_answer": "401 means you are not logged in. 403 means you are logged in but not allowed."
+    },
+    {
+      "id": "q27",
+      "question": "How much does it cost to park near Alder Hall?",
+      "resource_type": "no_match",
+      "expected_source": null,
+      "expected_source_section": null,
+      "expected_answer": null,
+      "notes": "Hard negative: it uses words from the course, but no content answers it. Retrieval can still match, so read the answer: a correct run gives no match or says that the context has no answer."
+    },
+    {
+      "id": "q28",
+      "question": "What was the average score on last year's final exam?",
+      "resource_type": "no_match",
+      "expected_source": null,
+      "expected_source_section": null,
+      "expected_answer": null,
+      "notes": "Hard negative: it uses words from the course, but no content answers it. Retrieval can still match, so read the answer: a correct run gives no match or says that the context has no answer."
     }
   ]
 }
