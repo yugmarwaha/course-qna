@@ -36,13 +36,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      # service_started, not service_healthy: Infinity can take minutes to
-      # load gte-Qwen2, and the board must not wait for it. RAG calls fail
-      # with a 503 until the services are ready.
-      ollama:
-        condition: service_started
-      infinity:
-        condition: service_started
+      # service_started: the board must not wait for the vector store. RAG calls
+      # fail with a 503 until it is ready.
       chromadb:
         condition: service_started
     networks:
@@ -80,54 +75,6 @@ services:
       retries: 5
     command: redis-server --appendonly yes --appendfsync everysec --maxmemory 512mb --maxmemory-policy allkeys-lru
 
-  # Generation. Models are pulled by hand, once per machine:
-  #   docker compose exec ollama ollama pull qwen2.5:1.5b
-  # No published port: a host Ollama often already uses 11434.
-  ollama:
-    image: ollama/ollama:0.40.3
-    environment:
-      OLLAMA_MAX_LOADED_MODELS: "1"
-      OLLAMA_NUM_PARALLEL: "1"
-      OLLAMA_KEEP_ALIVE: 30m
-    volumes:
-      - ollama_models:/root/.ollama
-    networks:
-      - qna_network
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 15s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-
-  # Embeddings. Built from michaelf34/infinity:0.0.77-cpu (see infinity/Dockerfile).
-  # The CPU image is amd64 only; on Apple Silicon it runs under emulation.
-  # Port 7997 is published on localhost for scripts/check_embeddings.py.
-  infinity:
-    build:
-      context: ./infinity
-    platform: linux/amd64
-    command: >
-      v2
-      --model-id sentence-transformers/all-MiniLM-L6-v2
-      --model-id Alibaba-NLP/gte-Qwen2-1.5B-instruct
-      --engine torch
-      --engine torch
-      --batch-size 16
-      --port 7997
-    ports:
-      - "127.0.0.1:7997:7997"
-    volumes:
-      - infinity_cache:/app/.cache
-    networks:
-      - qna_network
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:7997/health')"]
-      interval: 30s
-      timeout: 10s
-      retries: 10
-      start_period: 600s
-
   # Vector store. Keep chromadb-client in backend/requirements.txt at the same version.
   chromadb:
     image: chromadb/chroma:1.5.9
@@ -144,8 +91,6 @@ services:
 
 volumes:
   mysql_data:
-  ollama_models:
-  infinity_cache:
   chroma_data:
   resource_uploads:
 
