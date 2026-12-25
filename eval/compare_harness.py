@@ -21,8 +21,8 @@ Two kinds of axes are handled differently:
     profile your comparisons need, through the staff app's Resources page.
   - Query-time axes (similarity threshold, system-prompt text, generation
     model) need no re-ingestion. This harness applies those directly, per
-    call. Every generation model named in configs.json must already be
-    pulled into Ollama.
+    call. Every generation model named in configs.json must be one
+    that the staff app offers (GENERATION_MODELS in rag_defaults.py).
 
 The harness computes a simple, deterministic retrieval signal (did any
 retrieved chunk come from the expected source?) and reports raw metrics.

@@ -1,11 +1,11 @@
 {
-  "_comment": "Copy this file to configs.json and edit it; the harness reads configs.json, not this one. `baseline` is the single fixed reference configuration. Its `ingestion_profile` must already be ingested before you run the harness, because the harness only queries. Every `generation_model` must already be pulled into Ollama; the endpoint never pulls. Each entry in `comparisons` must override exactly one of `ingestion_profile` / `similarity_threshold` / `system_prompt` / `generation_model` (the harness warns otherwise). This example has one comparison per axis, plus a second system prompt. `dimension` is a label for your own bookkeeping; the harness does not read it.",
+  "_comment": "Copy this file to configs.json and edit it; the harness reads configs.json, not this one. `baseline` is the single fixed reference configuration. Its `ingestion_profile` must already be ingested before you run the harness, because the harness only queries. Every `generation_model` must be in GENERATION_MODELS in backend/app/services/rag_defaults.py. Each entry in `comparisons` must override exactly one of `ingestion_profile` / `similarity_threshold` / `system_prompt` / `generation_model` (the harness warns otherwise). This example has one comparison per axis, plus a second system prompt. `dimension` is a label for your own bookkeeping; the harness does not read it.",
   "course_id": 1,
   "baseline": {
     "ingestion_profile": "sliding-window",
     "similarity_threshold": 0.36,
     "system_prompt": "Only use the information provided in the tagged context to answer questions. If the context does not contain enough information to answer, say so rather than guessing.",
-    "generation_model": "qwen2.5:1.5b"
+    "generation_model": "gpt-6-luna"
   },
   "comparisons": [
     {
@@ -15,7 +15,7 @@
     },
     {
       "dimension": "embedding_model",
-      "label": "decoder-backbone-embedding",
+      "label": "larger-embedding-model",
       "ingestion_profile": "embedding-alt"
     },
     {
@@ -36,7 +36,7 @@
     {
       "dimension": "generation_model",
       "label": "larger-generation-model",
-      "generation_model": "qwen2.5:3b"
+      "generation_model": "gpt-6.1-terra"
     }
   ]
 }

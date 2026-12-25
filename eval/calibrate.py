@@ -27,7 +27,7 @@ BASELINE_PROMPT = (
     "If the context does not contain enough information to answer, say so rather "
     "than guessing."
 )
-GENERATION_MODEL = "qwen2.5:1.5b"
+GENERATION_MODEL = "gpt-6-luna"
 ATTEMPTS = 3
 WAIT_SECONDS = 10
 
