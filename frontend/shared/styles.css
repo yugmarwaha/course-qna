@@ -1,0 +1,231 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --paper: 255 255 255;
+    --pane: 246 247 248;
+    --raised: 255 255 255;
+    --ink: 21 23 26;
+    --ink-2: 78 82 90;
+    --ink-3: 104 108 117;
+    --line: 228 230 233;
+    --line-strong: 200 203 209;
+    --ok: 17 119 69;
+    --ok-soft: 226 244 234;
+    --wait: 176 92 0;
+    --bad: 190 38 38;
+    --shadow: 0 1px 2px rgb(21 23 26 / 0.06), 0 12px 32px rgb(21 23 26 / 0.14);
+  }
+
+  .dark {
+    color-scheme: dark;
+    --paper: 18 19 21;
+    --pane: 25 26 29;
+    --raised: 36 38 42;
+    --ink: 237 238 240;
+    --ink-2: 178 182 190;
+    --ink-3: 145 149 158;
+    --line: 43 45 50;
+    --line-strong: 70 74 82;
+    --ok: 88 206 143;
+    --ok-soft: 25 52 38;
+    --wait: 236 170 78;
+    --bad: 255 128 120;
+    --shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 16px 40px rgb(0 0 0 / 0.5);
+  }
+
+  html {
+    @apply bg-paper font-sans text-base text-ink antialiased;
+    font-optical-sizing: auto;
+    text-rendering: optimizeLegibility;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--line-strong)) transparent;
+  }
+
+  h1,
+  h2 {
+    font-stretch: 108%;
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  label,
+  select {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-ink;
+  }
+
+  ::selection {
+    background: rgb(var(--ink) / 0.14);
+  }
+}
+
+@layer components {
+  /* A press answers at once and settles softly. */
+  .press {
+    transition:
+      transform 140ms cubic-bezier(0.23, 1, 0.32, 1),
+      background-color 140ms ease,
+      color 140ms ease,
+      border-color 140ms ease,
+      opacity 140ms ease;
+  }
+  .press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .field {
+    @apply block w-full rounded-md border border-line-strong bg-paper px-3 py-2 text-base text-ink transition-colors placeholder:text-ink-3 hover:border-ink-3 focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink disabled:opacity-60;
+  }
+  select.field {
+    @apply appearance-none truncate bg-[right_0.6rem_center] bg-no-repeat pr-8;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23868a93' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  }
+  /* A field without a box, for writing. */
+  .bare {
+    @apply block w-full border-0 bg-transparent p-0 placeholder:text-ink-3 focus:outline-none;
+  }
+
+  .popover {
+    @apply rounded-lg bg-raised;
+    box-shadow: var(--shadow);
+    animation: pop 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  /* New content arrives from below, once. */
+  .arrive {
+    animation: arrive 280ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  /* Loading lines wait 200 ms, so a fast answer never flashes them. */
+  .bone {
+    @apply rounded bg-ink/10;
+    opacity: 0;
+    animation:
+      appear 200ms 200ms forwards ease-out,
+      breathe 1.6s 400ms infinite ease-in-out;
+  }
+
+  /* The assistant is reading: light moves over the words. */
+  .reading {
+    background: linear-gradient(90deg, rgb(var(--ink-3)) 35%, rgb(var(--ink)) 50%, rgb(var(--ink-3)) 65%) 0 0 / 250% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: sweep 2.2s infinite linear;
+  }
+
+  /* The seal draws its ring, then its check. */
+  .seal-draw path {
+    stroke-dasharray: 1;
+    animation: draw 260ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+  }
+  .seal-draw path + path {
+    animation-delay: 160ms;
+  }
+  .seal-slow path {
+    animation-duration: 900ms;
+  }
+  .seal-slow path + path {
+    animation-delay: 650ms;
+    animation-duration: 450ms;
+  }
+}
+
+dialog.sheet {
+  @apply m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-lg bg-raised p-0 text-ink;
+  box-shadow: var(--shadow);
+  opacity: 0;
+  transform: translateY(12px) scale(0.98);
+  transition:
+    opacity 180ms ease-out,
+    transform 220ms cubic-bezier(0.23, 1, 0.32, 1),
+    overlay 200ms allow-discrete,
+    display 200ms allow-discrete;
+}
+dialog.sheet::backdrop {
+  background: rgb(10 11 13 / 0.4);
+  opacity: 0;
+  transition:
+    opacity 200ms ease-out,
+    overlay 200ms allow-discrete,
+    display 200ms allow-discrete;
+}
+dialog.sheet[open] {
+  opacity: 1;
+  transform: none;
+}
+dialog.sheet[open]::backdrop {
+  opacity: 1;
+}
+@starting-style {
+  dialog.sheet[open] {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  dialog.sheet[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes appear {
+  to {
+    opacity: 1;
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.5;
+  }
+}
+@keyframes sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -25% 0;
+  }
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  .reading {
+    color: rgb(var(--ink-2));
+    background: none;
+  }
+}
