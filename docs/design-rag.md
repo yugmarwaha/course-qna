@@ -1,6 +1,10 @@
 # Design: RAG Auto-Responder for QnA
 
-Status: implemented. First agreed 2026-10-18, before any code; kept up to date since.
+Status: the RAG feature is implemented. The **OpenAI migration** (agreed 2026-12-25) is
+**designed but not implemented**. This document describes the state after the migration. Until the
+migration lands, the code still uses the earlier local services, Ollama (generation) and Infinity
+(embeddings). Section 2.4 lists exactly what changes. Everything that section 2.4 does not name is
+already in the code.
 
 This document is the specification for the RAG feature. It must be enough on its own to
 implement the feature. If implementation shows a flaw, update this document first, then the
@@ -24,21 +28,20 @@ The feature has these requirements:
 |---|---|
 | Design | This design, written before any code, and revised after a zero-context review |
 | Ingestion | Resource ingestion: syllabus and schedule by URL (upload as fallback), repositories by shallow clone (zip upload as fallback), historical Q&A from the board; re-sync; named ingestion profiles that coexist as separate ChromaDB collections; type-appropriate chunking; precise citation metadata |
-| Pipeline | Local pipeline: Ollama, Infinity, ChromaDB in Compose; no answer below the threshold; tagged context with a guardrail prompt; matched questions get a labeled AI answer with a citation; staff accept it through the normal mechanism, with no pre-approval |
+| Pipeline | OpenAI API for embeddings and generation; ChromaDB in Compose; no answer below the threshold; tagged context with a guardrail prompt; matched questions get a labeled AI answer with a citation; staff accept it through the normal mechanism, with no pre-approval |
 | Comparison | A fixed `/rag/compare` contract and a one-factor-at-a-time comparison along five axes (below) |
 | Tests | Integration tests |
 | Theming | Light/dark theming with semantic tokens across all apps |
-| Deployment | Deployment to a 16 GB, 4 vCPU VM (`e2-standard-4`) |
+| Deployment | One server that runs Docker Compose. No GPU and no local model. |
 
 **The five comparison axes.** A fixed baseline, then one comparison per axis that changes
 only that axis:
 
 1. Chunking: `sliding-window` profile vs. `type-tailored` profile (same embedding model).
-2. Embedding model: MiniLM (`sentence-transformers/all-MiniLM-L6-v2`) vs.
-   `Alibaba-NLP/gte-Qwen2-1.5B-instruct` (same chunking).
+2. Embedding model: `text-embedding-3-small` vs. `text-embedding-3-large` (same chunking).
 3. Similarity threshold: the default vs. a meaningfully different value.
 4. System prompt: the baseline guardrail vs. at least two hardened alternatives.
-5. Generation model: `qwen2.5:1.5b` vs. at least one other Ollama model.
+5. Generation model: `gpt-6-luna` vs. `gpt-6.1-terra`.
 
 Axes 1 and 2 are ingestion-time (choose a different `ingestion_profile`); axes 3–5 are
 per-request fields.
@@ -48,8 +51,8 @@ per-request fields.
 180 s timeout, and writes a report. `eval/configs.json` has the shape
 `{"course_id": int, "baseline": {ingestion_profile, similarity_threshold, system_prompt,
 generation_model}, "comparisons": [{"dimension", "label", <exactly one of the four baseline
-fields>}]}`. `eval/ground_truth.json` holds questions `q01`–`q13`, each with an
-`expected_source` path; the harness counts a retrieval hit when any returned `source_url`
+fields>}]}`. `eval/ground_truth.json` holds 28 questions, `q01`–`q28`. 25 of them have an
+`expected_source`, and `q14`, `q27` and `q28` expect no answer; the harness counts a retrieval hit when any returned `source_url`
 **contains** that path as a substring.
 
 **Existing code this design reuses** (already in the repository): `qa_service._get_question`
@@ -70,15 +73,16 @@ threads on the board. Students still wait for a human.
 
 We add an auto-responder. When a student posts a question, the system searches the ingested
 course resources. If a chunk is similar enough to the question, the system posts an answer
-that a local LLM writes from those chunks. The answer is labeled as AI-generated and links to
+that an OpenAI model writes from those chunks. The answer is labeled as AI-generated and links to
 the exact source location. If no chunk is similar enough, the system does nothing and the
 question waits for a human, as it does today.
 
 We also add `POST /api/courses/{course_id}/rag/compare`. This dry-run endpoint lets the
 evaluation harness (`eval/compare_harness.py`) compare RAG configurations along five axes.
 
-Everything runs locally in Docker Compose: Ollama (generation), Infinity (embeddings) and
-ChromaDB (vector store). No external AI API is used.
+OpenAI creates the embeddings and writes the answers. No AI model runs in our stack. The apps, the
+API, MySQL, Redis and ChromaDB (the vector store) run in Docker Compose. ChromaDB is a database,
+not a model, so it stays.
 
 ---
 
@@ -90,7 +94,7 @@ ChromaDB (vector store). No external AI API is used.
 Staff app ──► /rag/resources, /rag/profiles ──► ingestion task (BackgroundTasks)
                                                   │ fetch / clone / read upload / read board
                                                   │ structural split → fallback chunker
-                                                  │ embed (Infinity, profile's model)
+                                                  │ embed (OpenAI, profile's model)
                                                   ▼
                                     ChromaDB collection "c{course_id}-{profile}"
 
@@ -119,7 +123,9 @@ harness measures exactly what production does.
 | Live settings | Per-course table `course_rag_settings`: enabled, active profile, threshold, system prompt, generation model. |
 | Historical Q&A | Ingested as a resource of type `HISTORICAL_QA`. It is synced only when staff click re-sync. |
 | Refusals | If the model refuses on a matched question, no post is created. The refusal is logged. |
-| Eval vs. demo | Two courses. The eval course uses uploads, so `source_url` contains the `eval/sample_data/...` path the harness checks. The demo course ingests the live syllabus and schedule by URL. |
+| AI provider | OpenAI only, called over HTTPS with `httpx`. No provider switch and no local fallback. |
+| Allowed models | A fixed list in `rag_defaults.py` (4.3.2). Staff can't choose a model that is not in it, because an expensive model is one typing error away. |
+| Eval vs. demo | Two courses. The eval course uses uploads, so `source_url` contains the `eval/sample_data/...` path the harness checks. The demo course ingests a syllabus and schedule by URL. |
 
 ### 2.3 Files that will be touched
 
@@ -131,8 +137,8 @@ New backend files:
 | `backend/app/migrations/versions/002_rag.py` | New tables; `AI` added to `post_author_role`; `posts.citations` column. `downgrade()` drops the new tables and `posts.citations`, deletes posts with `author_role='AI'`, then removes `AI` from the enum (MySQL rejects removing an enum value that rows still use). |
 | `backend/app/schemas/rag.py` | Profile, resource, settings, compare request and response schemas |
 | `backend/app/routers/rag.py` | `APIRouter()` with no prefix (mounted at `/api` like `qa.py`), so it holds both the `/courses/{course_id}/rag/...` endpoints and `/courses/{course_id}/questions/{question_id}/ai-answer` |
-| `backend/app/services/rag_defaults.py` | `DEFAULT_SIMILARITY_THRESHOLD` (0.36, the calibrated value in 4.10; it was 0.65 before calibration), `BASELINE_GUARDRAIL`, `DEFAULT_GENERATION_MODEL = "qwen2.5:1.5b"` |
-| `backend/app/services/rag_clients.py` | Thin async clients for Infinity and Ollama; ChromaDB client wrapper (threadpool) |
+| `backend/app/services/rag_defaults.py` | `DEFAULT_SIMILARITY_THRESHOLD` (4.10), `BASELINE_GUARDRAIL`, `DEFAULT_GENERATION_MODEL = "gpt-6-luna"`, and the allowed models `EMBEDDING_MODELS` and `GENERATION_MODELS` (4.3.2) |
+| `backend/app/services/rag_clients.py` | Thin async client for the OpenAI API; ChromaDB client wrapper (threadpool) |
 | `backend/app/services/chunking.py` | Structural splitters for markdown and PDF pages; sliding-window and semantic fallback chunkers |
 | `backend/app/services/html_sections.py` | HTML normalization and the web-page splitter (4.6.3); builds the section units that `chunking.py` chunks |
 | `backend/app/services/citations.py` | `build_citation(meta)` → `{resource_type, label, url}`; Text Fragment encoding |
@@ -142,7 +148,6 @@ New backend files:
 | `backend/app/services/ingestion_service.py` | Fetch, clone, upload handling, Q&A selection, embed, write to ChromaDB, status updates |
 | `backend/app/services/rag_pipeline.py` | `run_pipeline(...)`, prompt construction, metrics |
 | `backend/app/services/ai_answer_service.py` | The answer task, refusal detection, AI user lookup |
-| `scripts/check_embeddings.py` | Step 0: Infinity vs. `sentence-transformers` pooling check |
 | `eval/calibrate.py` | Runs `eval/calibration.json` through `/rag/compare` at threshold 0, prints top-1 scores |
 | `scripts/build_eval_zip.sh` | Builds `eval_repo.zip` from the repository root (`zip -r eval_repo.zip eval/sample_data/repo`), so paths inside the zip start with `eval/sample_data/repo/` (section 4.1.3). The zip is a build output and is not committed. |
 
@@ -158,7 +163,7 @@ Changed backend files:
 | `backend/app/routers/qa.py` | `create_question` schedules the answer task after `db.commit()` |
 | `backend/app/main.py` | `app.include_router(rag.router, prefix="/api")` |
 | `backend/app/common/exceptions.py` | `ModelNotAvailableError` (422), `ServiceUnavailableError` (503) |
-| `backend/app/config.py` | `OLLAMA_URL`, `INFINITY_URL`, `CHROMA_HOST`, `CHROMA_PORT`, `GITLAB_TOKEN`, `GITLAB_HOST`, `UPLOAD_DIR`, `RAG_TOP_K`. `FRONTEND_URL` already exists (default `http://localhost:8080`, also in `.env.template`) and is reused for Q&A thread links; no change. |
+| `backend/app/config.py` | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CHROMA_HOST`, `CHROMA_PORT`, `GITLAB_TOKEN`, `GITLAB_HOST`, `UPLOAD_DIR`, `RAG_TOP_K`. `FRONTEND_URL` already exists (default `http://localhost:8080`, also in `.env.template`) and is reused for Q&A thread links; no change. |
 | `backend/requirements.txt` | `chromadb-client` (same version as the server image), `beautifulsoup4`, `pypdf`, `psutil`; `httpx` if not present |
 | `backend/Dockerfile` | Install `git` (needed for the shallow clone) |
 
@@ -166,11 +171,10 @@ Infrastructure:
 
 | File | Change |
 |---|---|
-| `docker-compose.yml` | Services `ollama`, `infinity`, `chromadb`; volumes `ollama_models`, `infinity_cache`, `chroma_data`, `resource_uploads`; backend env vars |
-| `infinity/Dockerfile` | Infinity CPU image without `ctranslate2` (section 4.3.1) |
-| `docker-compose.prod.yml` | Created by the deployment work. It runs prebuilt images (`nginx`, `backend`, `infinity`) and the public images for `ollama`, `chromadb`, `mysql` and `redis`. It has the same three RAG services and volumes as `docker-compose.yml`, publishes no port except nginx on 80, and sets `APP_ENV=production`. |
-| CI | The image build also builds the Infinity image from `infinity/Dockerfile`, so the VM uses the same patched image as development. The deploy step copies `docker-compose.prod.yml` to the VM. |
-| `.env.template` | `GITLAB_TOKEN=` (empty), RAG URLs with Compose defaults |
+| `docker-compose.yml` | Service `chromadb`; volumes `chroma_data`, `resource_uploads`; backend env vars |
+| `docker-compose.prod.yml` | It runs prebuilt images (`nginx`, `backend`) and the public images for `chromadb`, `mysql` and `redis`. It has the same ChromaDB service and volumes as `docker-compose.yml`, publishes no port except nginx on 80, and sets `APP_ENV=production`. |
+| CI | Not in this repository yet. A pipeline must build and push the `nginx` and `backend` images and copy `docker-compose.prod.yml` to the server. |
+| `.env.template` | `OPENAI_API_KEY=` (empty), `GITLAB_TOKEN=` (empty), the ChromaDB address |
 | `.gitignore` | Ignore `eval_repo.zip` (a build output) |
 | `nginx/*.conf` | No change. `proxy_read_timeout 300s` and `client_max_body_size 50m` are already enough. |
 
@@ -202,28 +206,48 @@ Tests, eval and docs:
 | `eval/configs.json`, `eval/report.json`, `eval/report.md` | The comparison config and its output (local, not committed) |
 | `backend/app/{models,schemas,routers,services,common}/README.md`, `frontend/{student,staff}/README.md` | Describe the new files |
 
-No new README is needed for `infinity/`, `scripts/` or `tests/`. `eval/README.md` describes the
-evaluation kit. CI gets `build` and `deploy` stages (see section 2.3). The pull request checks still run ruff, `tsc` and secret detection. The
-integration tests need the live stack and the models, so they run locally, not in CI.
-`scripts/check_embeddings.py` and `eval/calibrate.py` run on a laptop. Their packages
-(`sentence-transformers`, `torch`) are installed in a separate virtual environment and are not added
-to `backend/requirements.txt`.
+No new README is needed for `scripts/` or `tests/`. `eval/README.md` describes the evaluation kit.
+The integration tests need the live stack and an OpenAI key, and they cost a little money, so they
+don't run on every pull request.
 
-### 2.4 Implementation order
+### 2.4 The OpenAI migration: what changes, in order
 
-0. **Pooling check (blocking for the embedding axis).** Run `scripts/check_embeddings.py`
-   (section 4.3.4) before any profile with gte-Qwen2 is ingested.
-1. Compose services, config, client wrappers. Pull `qwen2.5:1.5b`.
-2. Schema: models, migration, AI user, `Post.citations`, serialization.
-3. Ingestion: resources, profiles, chunkers, citations metadata, Q&A selection.
-4. Pipeline, auto-answer task, retry endpoint, refusal skip.
-5. `/rag/compare`.
-6. Staff UI and the AI badge and citations in both apps.
-7. Calibration, choose the thresholds, `eval/configs.json`, harness run.
-8. Integration tests (they can be written alongside steps 3–5).
+Each step is one commit or more, and the unit tests pass after each step.
 
-`citations.py` (`build_citation` and its unit tests) belongs to step 4, because it runs at
-answer time. Step 3 only writes the metadata fields in 4.1.2.
+1. **Client and settings.** Rewrite the Infinity and Ollama parts of
+   `backend/app/services/rag_clients.py` as one OpenAI client (4.3.2). The ChromaDB part doesn't
+   change. `list_embedding_models()` and `list_generation_models()` go away; their callers
+   (`routers/rag.py`, `rag_pipeline.py`) read the allowed lists instead. Change `config.py`,
+   `rag_defaults.py`, `.env.template`, the docstring in `common/exceptions.py`, and the comments in
+   `ai_answer_service.py`, `rag_pipeline.py` and `url_safety.py`. Update the unit tests
+   `test_rag_clients.py`, `test_rag_pipeline.py`, `test_rag_schemas.py`, and the `ollama` host name in
+   `test_url_safety.py`.
+2. **Remove the local AI services.** Delete `infinity/`, `scripts/check_embeddings.py` and
+   `tests/unit/test_check_embeddings.py`. Remove the services `ollama` and `infinity`, their volumes
+   and their `depends_on` entries from both Compose files.
+3. **Staff app.** In `RagSettingsPage.tsx` the generation model becomes a select list. It reads
+   `GET /rag/generation-models` (new, 4.6.2). The embedding model list already comes from the API.
+4. **Seed data.** `scripts/seed_demo.py` renames course 1 to "Web Application Development", so that it
+   matches the syllabus in `eval/sample_data/`. It keeps the course's existing threads and adds the
+   categories and threads from `eval/sample_data/threads.json` (4.10).
+5. **Evaluation.** Change the model names in `eval/calibrate.py`, `eval/compare_harness.py` (a
+   docstring) and `eval/configs.example.json`. Calibrate, then set the threshold (4.10).
+6. **Integration tests.** Change the model names in `tests/integration/`. Replace
+   `wait_for_embedding_model` with a skip when no key is set (4.9).
+7. **Docs.** The root `README.md`, `eval/README.md`, `backend/app/{common,routers,services}/README.md`,
+   `frontend/staff/README.md`, and the two skills in `.claude/skills/` that name the old services.
+
+**The key comes last.** Steps 1 to 4 need no OpenAI key: the unit tests use a mock transport.
+Then the owner pastes the key into `.env` as `OPENAI_API_KEY`. Calibration (5) and the integration
+tests (6) need it.
+
+**Old data.** The migration starts from empty databases. There is no data migration, because vectors
+from the old models can't be compared with OpenAI vectors. On a machine that ran the old stack, run
+`docker compose down -v --remove-orphans` once. It deletes **all** QnA data on that machine: the
+database, the vectors, the uploads and the downloaded models. Run it only if nothing there must be
+kept. If an old database is kept instead, its old profiles and settings name models that are no
+longer allowed, so they return 422 `MODEL_NOT_AVAILABLE` until staff create a new profile and save
+the settings again.
 
 ---
 
@@ -234,15 +258,20 @@ answer time. Step 3 only writes the metadata fields in 4.1.2.
 | Redis queue (arq) with worker services | More robust against restarts, but it adds two services and a Redis eviction-policy change. No requirement asks for it. `BackgroundTasks` plus the mitigations in 4.8 is enough. |
 | Generate the answer inside `POST /questions` | The student waits 10–60 s. The request's DB transaction stays open during generation. |
 | A separate `post_citations` table | A JSON column on `Post` is simpler. We never query citations by source. |
-| Let the LLM write the citations | Small models (1.5B) invent or drop citations. Our code knows exactly which chunks were in the context. |
-| One ChromaDB collection with a `profile` metadata filter | Profiles must coexist as separate collections. Embedding sizes also differ between models (384 vs. 1536), and one collection can't hold both. |
+| Let the LLM write the citations | A model can invent or drop citations. Our code knows exactly which chunks were in the context. |
+| One ChromaDB collection with a `profile` metadata filter | Profiles must coexist as separate collections. Embedding sizes also differ between models (1536 vs. 3072), and one collection can't hold both. |
 | Embedding model or chunking as a request field on `/rag/compare` | Wrong by design. These are fixed at ingestion time. |
+| Keep the local models as a second provider | Two code paths, two sets of tests, and thresholds that differ per provider. The owner decided to run no local model. |
+| The official `openai` Python package | It adds retries and types, but we call two endpoints. `httpx` is already a dependency, and the tests already replace its transport. |
+| The Responses API | It is needed for tools and for `max` effort. We use neither. Chat Completions takes the same two messages as before. |
+| Let staff type any OpenAI model name | `GET /v1/models` also lists image and audio models, and prices differ by a factor of 80. A fixed list is safer. |
+| OpenAI file search instead of ChromaDB | We would lose control of the chunks, and with it the line, page and highlight citations. |
 | Global env-var settings instead of `course_rag_settings` | The two courses need different system prompts. |
 | A server-rendered "source snapshot" page for uploads, so uploaded pages also get a highlight | Uploaded pages already get a Text Fragment on their original location (4.1.4), so no copy of the page is needed. Serving uploaded HTML also adds an XSS risk. |
 | Event-driven Q&A sync on accept/close/reopen | Not required. Re-sync on demand is enough. It adds an event hook in three endpoints. |
 | `ai_answer_attempts` table for idempotency and audit | The idempotency check ("no AI post exists yet") and structlog logging cover what we need. |
 | A per-profile `recommended_threshold` column | The comparison uses one baseline threshold for all runs. The per-profile value would only feed a default. |
-| Ingest the live syllabus in the eval course | The harness checks that `source_url` contains `eval/sample_data/web/syllabus.html`. A live URL doesn't contain it, so q01–q05 would score 0%. |
+| Ingest the live syllabus in the eval course | The harness checks that `source_url` contains `eval/sample_data/web/syllabus.html`. A live URL doesn't contain it, so every syllabus and schedule question would score 0%. |
 | Both live and uploaded copies in one course | Duplicate chunks would fill the top-k slots. |
 
 ---
@@ -459,7 +488,7 @@ task, scheduled by `routers/qa.py::create_question` **after** `await db.commit()
 3. Query text = `title + "\n\n" + body`, cut to 2000 characters (the same cap as `/rag/compare`).
 4. Call `run_pipeline` with the settings' profile, threshold, system prompt and model. If the profile's collection is empty (`ConflictError`): log `ai_answer_skipped reason=empty_collection` and stop.
 5. If `matched` is false: log `ai_answer_no_match top_score=…` and stop.
-6. If the answer is a refusal (rule below): log `ai_answer_skipped_refusal` with the question
+6. If the answer is empty or is a refusal (rule below): log `ai_answer_skipped_refusal` with the question
    ID, the top score and the full answer text. Stop.
 7. Open a new session and call `create_ai_post` **first**, before any other read in that
    transaction (it looks up the AI user itself after taking the lock), then commit.
@@ -479,7 +508,7 @@ information`, `not enough information`, `cannot answer`, `can't answer`, `i don'
 
 **Retry.** `POST /api/courses/{course_id}/questions/{question_id}/ai-answer`, staff only
 (`require_course_staff`). It returns 409 if the thread is closed, already has an AI post, already has an answer task running, or 4 answer tasks are already running. Otherwise it schedules `answer_question_task` and returns
-`202 {"status": "scheduled"}`. The staff app shows a "Retry AI answer" button on open threads with no AI post. After a click, the app polls the thread every 3 s for up to 180 s. The slowest task is a 20 s embedding plus a 150 s generation, plus a cold model load if the model isn't warm (4.8). If no AI post appears, it shows "No AI answer was posted (no match, or the model declined). See the backend log."
+`202 {"status": "scheduled"}`. The staff app shows a "Retry AI answer" button on open threads with no AI post. After a click, the app polls the thread every 3 s for up to 180 s. The slowest task is a 15 s embedding plus a 60 s generation (4.3.2). If no AI post appears, it shows "No AI answer was posted (no match, or the model declined). See the backend log."
 
 "Already running" uses an in-process set `ANSWERS_IN_FLIGHT` of question IDs. Whoever schedules
 the task (`create_question` or the retry endpoint) adds the ID **before** scheduling it, in the
@@ -489,69 +518,98 @@ returns 409 `CONFLICT` ("RAG is disabled for this course") instead of scheduling
 **Cases that don't block an AI post.** A human may answer while the task runs. The AI post is
 still created, labeled, and staff decide. The question author may be staff. The AI still
 answers, which also helps testing. **Backpressure:** at most 4 answer tasks run at once
-(`len(ANSWERS_IN_FLIGHT) >= 4`). Ollama runs with `OLLAMA_NUM_PARALLEL=1`, so it serves one chat
-at a time and queues the rest. The 150 s chat timeout includes that queue time. With a cap of 20,
-most of a full queue timed out. 4 keeps the queue short enough for the usual generation time. A new question beyond that logs
-`ai_answer_skipped reason=busy` and waits for a human. **Body length:** Ollama stops after 512
+(`len(ANSWERS_IN_FLIGHT) >= 4`). OpenAI can serve many more, but the cap limits how fast a burst of
+questions spends money. A new question beyond that logs
+`ai_answer_skipped reason=busy` and waits for a human. **Body length:** the model stops after 512
 generated tokens (4.3.2), and the task also cuts the stored answer to 5,000 characters. Even if two tasks did run, the row lock in `create_ai_post` still allows
 only one AI post.
 
 ### 4.3 The service architecture
 
-#### 4.3.1 Compose services
+#### 4.3.1 Services
 
-| Service | Image | Internal address | Volume | Notes |
+| Service | Where | Address | Volume | Notes |
 |---|---|---|---|---|
-| `ollama` | `ollama/ollama:0.40.3` | `http://ollama:11434` | `ollama_models:/root/.ollama` | Env `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_KEEP_ALIVE=30m` |
-| `infinity` | Built from `infinity/Dockerfile`: `michaelf34/infinity:0.0.77-cpu` with `ctranslate2` removed (below) | `http://infinity:7997` | `infinity_cache:/app/.cache` | Command: `v2 --model-id sentence-transformers/all-MiniLM-L6-v2 --model-id Alibaba-NLP/gte-Qwen2-1.5B-instruct --engine torch --engine torch --batch-size 16 --port 7997`. `platform: linux/amd64` (the CPU image is amd64 only). |
-| `chromadb` | `chromadb/chroma:1.5.9` | `chromadb:8000` | `chroma_data:/data` (the image's persist path) | `chromadb-client` in `requirements.txt` must match this version |
+| OpenAI API | External | `OPENAI_BASE_URL`, default `https://api.openai.com/v1` | — | Needs `OPENAI_API_KEY`. The backend needs outgoing HTTPS. |
+| `chromadb` | Compose, `chromadb/chroma:1.5.9` | `chromadb:8000` | `chroma_data:/data` (the image's persist path) | `chromadb-client` in `requirements.txt` must match this version |
 
-**Infinity build.** The CPU image picks the ONNX engine on CPU by default. Its `onnxruntime`
-and `ctranslate2` libraries need an executable stack, which Docker Desktop on Apple Silicon
-(amd64 emulation) refuses, so Infinity crashes at startup. `--engine torch` avoids
-`onnxruntime`. `infinity/Dockerfile` deletes the `ctranslate2` package, because Infinity imports
-it whenever it is installed. The torch engine is also the one the step 0 check compares against.
-`--batch-size 16` matches the embedding batches below and limits the warmup memory peak.
-
-All three join `qna_network`. In `docker-compose.prod.yml` none of them publishes a port. Each has a healthcheck: `ollama list`; a Python call to `http://localhost:7997/health` for Infinity; a TCP connection to port 8000 for ChromaDB. The first start of Infinity downloads both embedding models into the `infinity_cache` volume (gte-Qwen2 is several GB), so it needs internet access; later starts read the volume. gte-Qwen2 loads under the pinned command (step 1 checked it live: vector sizes 384 and 1536). The backend uses `depends_on` with `condition: service_started`, not
-`service_healthy`, because Infinity can take minutes to load gte-Qwen2. If a RAG service isn't
-ready, a RAG call fails and is logged, and the rest of the board works as before.
+`chromadb` joins `qna_network`. In `docker-compose.prod.yml` it publishes no port. Its healthcheck is a
+TCP connection to port 8000. The backend uses `depends_on` with `condition: service_started`, so the
+board starts even when ChromaDB is slow. If a RAG service doesn't answer, the RAG call fails and is
+logged, and the rest of the board works as before.
 
 The backend also gets the volume `resource_uploads` mounted at `UPLOAD_DIR` (`/data/uploads`).
 
-Generation models are pulled by hand, once per machine (laptop and VM):
-`docker compose exec ollama ollama pull qwen2.5:1.5b`, plus every model named in
-`eval/configs.json`. The app never pulls a model.
+**The key.** `OPENAI_API_KEY` is read from the environment only. It is never stored in the database,
+never logged and never sent to a browser. Its default is empty. With an empty key the backend starts
+and the board works, but every call that needs OpenAI returns 503 (`OPENAI_API_KEY is not set`), and
+an automatic answer logs `ai_answer_failed`. `OPENAI_BASE_URL` exists for tests and proxies.
 
-Memory on the e2-standard-4 VM (16 GB): gte-Qwen2 in fp32 ≈ 6.5 GB, Ollama with one model loaded
-≈ 2.5 GB, MySQL + ChromaDB + Redis ≈ 2 GB, backend ≈ 0.5 GB. About 12 GB in total. Embedding
-batches are kept small (16 inputs) to limit memory peaks.
+**Server size.** Without local models, the stack is MySQL, Redis, ChromaDB, Nginx and the backend. We
+expect 4 GB of memory to be enough. This is an estimate and is not measured.
 
 #### 4.3.2 Client calls
 
-| Service | Calls | Client |
+**Allowed models** (in `rag_defaults.py`):
+
+| Use | Model | Vector size | Price per 1M tokens (2026-12-25) |
+|---|---|---|---|
+| Embedding, default | `text-embedding-3-small` | 1536 | $0.02 |
+| Embedding, comparison | `text-embedding-3-large` | 3072 | $0.13 |
+| Generation, default | `gpt-6-luna` | — | $0.10 input, $0.50 output |
+| Generation, comparison | `gpt-6.1-terra` | — | $1.00 input, $5.00 output |
+
+Both generation models accept `reasoning_effort: "none"`. Some other OpenAI models reject it, so
+check the model's page before you add one to the list.
+
+| Call | Request | Limits |
 |---|---|---|
-| Infinity | `GET /models` (served models); `POST /embeddings` with `{"model": …, "input": [...]}` | `httpx.AsyncClient`, timeout 300 s for ingestion batches; 60 s for a compare or answer query (one short text) |
-| Ollama | `GET /api/tags` (pulled models); `POST /api/chat` with `stream: false`, `options: {"temperature": 0, "seed": 42, "num_ctx": 8192, "num_predict": 512}` | `httpx.AsyncClient`, timeout 150 s. Query embedding (60 s) + retrieval + generation (150 s) can add up to more than the harness's 180 s in the worst case on both. Typical calls are far shorter. |
-| ChromaDB | `get_or_create_collection` (profile creation only), `get_collection`, `get`, `upsert`, `delete`, `query`, `count`, `delete_collection` | `chromadb.HttpClient`. It is synchronous, so every call runs in the threadpool. |
+| `POST /embeddings` | `{"model", "input": [str], "encoding_format": "float"}`. Sort the reply by `index`. | At most 64 texts per request. Total time 60 s per ingestion request, 15 s for one query. |
+| `POST /chat/completions` | `{"model", "messages": [system, user], "reasoning_effort": "none", "max_completion_tokens": 512, "store": false}`. The answer is `choices[0].message.content`, trimmed. | Total time 60 s |
+| ChromaDB | `get_or_create_collection` (profile creation only), `get_collection`, `get`, `upsert`, `delete`, `query`, `count`, `delete_collection` | `chromadb.HttpClient` is synchronous, so every call runs in the threadpool |
+
+Both OpenAI calls use `httpx.AsyncClient` with the header `Authorization: Bearer {OPENAI_API_KEY}`.
+
+- **`reasoning_effort` must be sent.** Both models default to `medium`. Reasoning tokens count toward
+  `max_completion_tokens`, so a missing field could use all 512 tokens and return an empty answer.
+- **No `temperature` and no `seed`.** OpenAI says to omit `temperature` when a model and effort require
+  the default, and it doesn't say so for each model. `seed` is only best effort. See section 6.
+- **`store: false`** stops OpenAI from saving the completion for later retrieval.
+- **An empty reply.** If `content` is null, use `message.refusal`, or `""` if that is null too. If
+  `finish_reason` is `length`, keep the cut text.
 
 Collections are created with metadata `{"hnsw:space": "cosine", "embedding_model": …,
-"profile_id": …}`. Similarity = `1 - distance`. chromadb 1.5.9 honors the `hnsw:space` metadata (step 1 checked it live).
+"profile_id": …}`. Similarity = `1 - distance`.
 
-**Context budget.** Ollama truncates a prompt that is too long silently, from the start, and the
-start is the guardrail. So every `/api/chat` call sets `num_ctx = 8192` and `num_predict = 512`.
-Before the call, `run_pipeline` estimates the prompt size as `len(text) / 3` tokens. While the
-estimate is above 7,000, it drops the lowest-scored chunk. A dropped chunk also leaves
-`chunks`, so it is not in `retrieved_chunks` (4.5) or in the citations (4.1.5). Both list only
-the chunks the model saw. It never drops the system prompt or the
-question. The system prompt is at most 10,000 characters (about 3,300 tokens), so the guardrail
-always fits.
+**Input size.** The API accepts at most 8,192 tokens per text and 300,000 per request. Before
+embedding, cut each text to 8,000 characters. A chunk has at most 500 words, so normal text is never
+cut. The cut protects against text without spaces, which counts as one word.
 
-**Timeouts and errors.** `GET /api/tags` and Infinity `GET /models` time out after 10 s. A
-timeout, a 5xx reply, a connection error or an invalid JSON body from Infinity, Ollama or
-ChromaDB becomes `ServiceUnavailableError` (503). An Ollama reply that a model doesn't exist
-becomes `ModelNotAvailableError` (422). Ollama loads a model on its first request, which can take
-longer than the 150 s timeout, so send a warm-up call after a start or a pull (4.8).
+**Context budget.** The models accept far more than we send. The budget now limits cost and keeps the
+context short. Before the call, `run_pipeline` estimates the prompt size as `len(text) / 3` tokens.
+While the estimate is above 7,000, it drops the lowest-scored chunk. A dropped chunk also leaves
+`chunks`, so it is not in `retrieved_chunks` (4.5) or in the citations (4.1.5). Both list only the
+chunks the model saw. It never drops the system prompt or the question.
+
+**Errors and retries.**
+
+| OpenAI reply | Result | Retry? |
+|---|---|---|
+| Timeout or connection error | 503 `SERVICE_UNAVAILABLE` | Yes |
+| 5xx | 503 | Yes |
+| 429, `error.type` is not `insufficient_quota` and `error.code` contains no `limit_exceeded` and is not `credit_balance_exhausted` | 503 | Yes, after `Retry-After` |
+| 429 for credit, spend or usage limits (all others) | 503, message `OpenAI credit or spend limit reached` | No |
+| 401 or 403 | 503, message `OpenAI rejected the API key` | No |
+| 404 | 422 `MODEL_NOT_AVAILABLE` | No |
+| 400 and any other 4xx, or an invalid JSON body | 503 | No |
+
+A retry waits for `Retry-After` when it is present, otherwise 1 s and then 2 s. There are at most 2
+retries, and the total time limit in the table above covers all attempts and waits
+(`asyncio.timeout`). If the wait is longer than the time that is left, fail at once. Log the status,
+`error.code` and the `x-request-id` header. Never log the request headers or the prompt. Don't put
+OpenAI's own error text into a response, because a 401 text can contain part of the key.
+
+The longest `/rag/compare` call is about 15 s + 60 s, well under the harness's 180 s.
 
 #### 4.3.3 Blocking work and the threadpool
 
@@ -565,26 +623,25 @@ for every user. These calls **must** run through `starlette.concurrency.run_in_t
 - HTML parsing with BeautifulSoup;
 - zip extraction and file reads and writes in `UPLOAD_DIR`.
 
-HTTP calls to Infinity, Ollama and web pages use `httpx.AsyncClient` and need no threadpool.
+HTTP calls to OpenAI and web pages use `httpx.AsyncClient` and need no threadpool.
 
-#### 4.3.4 Step 0: the pooling check
+#### 4.3.4 Cost and privacy
 
-We have not confirmed that Infinity applies last-token pooling to gte-Qwen2. If it applies mean
-pooling, the embedding comparison is invalid. `scripts/check_embeddings.py` checks it before any
-gte-Qwen2 profile is ingested:
-
-1. Read `modules.json` and `1_Pooling/config.json` in the Hugging Face repo of each model. Expect
-   `pooling_mode_lasttoken: true` for gte-Qwen2 and `pooling_mode_mean_tokens: true` for MiniLM.
-   Confirm that `Alibaba-NLP/gte-Qwen2-1.5B-instruct` still exists.
-2. Embed 10 sentences of mixed length with `sentence-transformers` (the reference) and through
-   Infinity. Send them through Infinity **as one batch**, because a last-token padding bug only
-   shows up in batches.
-3. Pass: for every sentence, the cosine similarity between the two vectors is ≥ 0.999. The
-   dimension is 384 for MiniLM and 1536 for gte-Qwen2.
-4. For gte-Qwen2, prefix the queries with the profile's `query_prefix` in both paths.
-
-If it fails: try another pinned Infinity version. If that also fails, record the result in this
-document. Don't switch to another model without saying so. The reference run needs about 7 GB of RAM, so run it on a laptop. Install `sentence-transformers`, `torch` and `httpx` in a separate virtual environment for it. They are not in `backend/requirements.txt`.
+- **One answer** sends at most about 7,000 input tokens and gets at most 512 back. With `gpt-6-luna`
+  that is at most about $0.001. With `gpt-6.1-terra` it is about $0.01.
+- **Ingestion** of the whole sample course is about 40 KB of text, or roughly 10,000 tokens. That
+  costs far less than one cent.
+- **One harness run** is 28 questions for each of 7 configurations, or 196 calls. That is at most about
+  $0.50, mostly for the `gpt-6.1-terra` runs.
+- **Spending limit.** The app has no budget check. The owner must set a monthly spend limit for the
+  project in the OpenAI dashboard. When the limit is reached, OpenAI returns 429, and questions wait
+  for a human.
+- **What leaves the server.** Course content, the text of ingested threads, and the title and body of
+  each question in a course with auto-answer enabled. We never send names, emails or ids of users as
+  fields. A student can still write personal data in a question.
+- **What OpenAI keeps.** API data is not used for training by default. Abuse monitoring logs can hold
+  prompts and replies for up to 30 days. Before real students use the board, tell them that an
+  external AI service reads their questions, and check the school's rules.
 
 ### 4.4 The configuration split: ingestion time vs. query time
 
@@ -603,7 +660,7 @@ document. Don't switch to another model without saying so. The reference run nee
 | `id` | int PK | |
 | `course_id` | FK `courses.id`, `ON DELETE CASCADE` | |
 | `name` | String(40) | Regex `^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`. Unique with `course_id`. |
-| `embedding_model` | String(200) | Must be in Infinity's `GET /models` list when the profile is created (else 422) |
+| `embedding_model` | String(200) | Must be in `EMBEDDING_MODELS` when the profile is created (else 422) |
 | `query_prefix` | Text, default `""` | Put before the question text when embedding a query. Not used for documents. |
 | `chunking` | JSON | Shape below |
 | `created_by_user_id`, `created_at` | | |
@@ -634,10 +691,9 @@ A semantic entry looks like this:
  "fallback": {"chunk_size": 120, "chunk_overlap": 20}}
 ```
 
-Sizes count whitespace-separated words, not model tokens. This is an approximation. MiniLM
-truncates input at 256 word-piece tokens, which is about 190 English words, so 180 words stays under the limit for English prose. Code, URLs and tables use more tokens per
-word, so a chunk of them can be longer than the model reads. There is no token-based guard
-(section 5).
+Sizes count whitespace-separated words, not model tokens. OpenAI's embedding models read up to 8,192
+tokens, so the model is no longer the reason for small chunks. 180 words stays the default because a
+small chunk gives a precise citation and a focused match.
 
 **Validation.** The `chunking` JSON is validated by the Pydantic models in `schemas/rag.py`:
 `method` is required; `chunk_size`, `max_size` and `fallback.chunk_size` are 20–500 words;
@@ -661,7 +717,7 @@ The **fallback chunker** from the profile runs only on a unit larger than its si
   chunk_overlap` words after the one before.
 - `semantic`: split the unit into sentences with the regex `(?<=[.!?])\s+`, and also at every
   line break (list items and table rows become separate units). Embed the sentences with the
-  profile's model, 16 per Infinity request. Compare each sentence with the sentence right before it (not with the span so far). Merge it into the current span while that cosine similarity is ≥ `similarity_threshold`; start a new span when it drops. Sentences from the same line join with a space; sentences from different lines stay on different lines. Each sentence remembers its source line (markdown) or page (PDF), so a span's line range runs from its first to its last sentence. Spans grow only by
+  profile's model, 64 per OpenAI request. Compare each sentence with the sentence right before it (not with the span so far). Merge it into the current span while that cosine similarity is ≥ `similarity_threshold`; start a new span when it drops. Sentences from the same line join with a space; sentences from different lines stay on different lines. Each sentence remembers its source line (markdown) or page (PDF), so a span's line range runs from its first to its last sentence. Spans grow only by
   that rule, never cut at `max_size`. After merging, any span longer than `max_size` words is
   split with `sliding_window` using the `fallback` settings; spans at or under `max_size` stay
   whole.
@@ -689,9 +745,9 @@ Eval course:
 
 | Profile | Embedding model | `query_prefix` | Chunking |
 |---|---|---|---|
-| `sliding-window` (baseline) | `sentence-transformers/all-MiniLM-L6-v2` | `""` | All three types: `sliding_window`, 180 / 30 |
-| `type-tailored` | same | `""` | Web: `semantic`, max 180, fallback 120/20 (prose sections with uneven length). Markdown: `sliding_window` 180/30 (sections are already short and well marked). PDF: `sliding_window` 120/20 (slide pages are short and dense). These are starting values. |
-| `embedding-alt` | `Alibaba-NLP/gte-Qwen2-1.5B-instruct` | `Instruct: Given a student question about a course, retrieve passages that answer it\nQuery: ` | Same as `sliding-window` |
+| `sliding-window` (baseline) | `text-embedding-3-small` | `""` | All three types: `sliding_window`, 180 / 30 |
+| `type-tailored` | same | `""` | Web: `semantic`, max 180, fallback 120/20 (prose sections with uneven length). Markdown: `sliding_window` 180/30 (sections are already short and well marked). PDF: `sliding_window` 120/20 (slide pages are short and dense). These are starting values. The semantic `similarity_threshold` was 0.6 for the old model. Start at 0.45 for OpenAI and check that sections don't become one chunk per sentence. |
+| `embedding-alt` | `text-embedding-3-large` | `""` | Same as `sliding-window` |
 
 Demo course: one profile, `sliding-window`, with the baseline settings.
 
@@ -704,7 +760,7 @@ Demo course: one profile, `sliding-window`, with the baseline settings.
 | `active_profile_id` | FK `ingestion_profiles.id`, nullable, `ON DELETE SET NULL` | Must belong to the same course (checked on save, 422) |
 | `similarity_threshold` | float, 0–1 | |
 | `system_prompt` | Text | Prefilled in the UI with the baseline guardrail (4.5.3) |
-| `generation_model` | String(100) | Must be in Ollama's `GET /api/tags` on save (422 otherwise) |
+| `generation_model` | String(100) | Must be in `GENERATION_MODELS` on save (422 otherwise) |
 | `updated_by_user_id`, `updated_at` | | |
 
 If staff save a prompt that doesn't contain the baseline guardrail sentence, the UI shows a
@@ -725,7 +781,7 @@ Request (`ConfigDict(extra="forbid")`):
 | `ingestion_profile` | str | Profile name in this course |
 | `similarity_threshold` | float | 0.0–1.0 |
 | `system_prompt` | str | 1–10,000 characters. Used verbatim. |
-| `generation_model` | str | 1–100 characters. An Ollama tag. |
+| `generation_model` | str | 1–100 characters. One of `GENERATION_MODELS`. |
 
 Response:
 
@@ -749,19 +805,20 @@ Errors (`{"error": …, "message": …}` through the existing handlers):
 | Request body fails validation (missing field, extra field, out of range) | 422 | `VALIDATION_ERROR` (existing handler) |
 | Profile name not found in this course | 404 | `NOT_FOUND` |
 | Profile's collection is empty or doesn't exist (nothing ingested yet) | 409 | `CONFLICT` |
-| `generation_model` not in Ollama's `/api/tags` | 422 | `MODEL_NOT_AVAILABLE` |
-| The profile's `embedding_model` is no longer in Infinity's `/models` | 422 | `MODEL_NOT_AVAILABLE` |
-| Ollama, Infinity or ChromaDB unreachable | 503 | `SERVICE_UNAVAILABLE` |
+| `generation_model` not in `GENERATION_MODELS`, or OpenAI says that it doesn't exist | 422 | `MODEL_NOT_AVAILABLE` |
+| The profile's `embedding_model` is not in `EMBEDDING_MODELS` | 422 | `MODEL_NOT_AVAILABLE` |
+| `OPENAI_API_KEY` is empty, OpenAI fails (4.3.2), or ChromaDB is unreachable | 503 | `SERVICE_UNAVAILABLE` |
 
-**Order of checks.** (1) Profile name: 404. (2) Collection missing or empty: 409. (3) A service
-is unreachable: 503. (4) Model checks: 422. Request validation (422 `VALIDATION_ERROR`) comes
-before all of these.
+**Order of checks.** (1) Profile name: 404. (2) Collection missing or empty: 409 (or 503 if ChromaDB
+doesn't answer). (3) Model not in the allowed list: 422. (4) Empty key: 503. (5) The OpenAI calls.
+Request validation (422 `VALIDATION_ERROR`) comes before all of these. Steps 3 and 4 make no network
+call.
 
 **Dry run.** Apart from the auth dependency's access check, the endpoint reads only the profile
 row from MySQL. It ends the read
 transaction (`await db.rollback()`) before it calls the RAG services. It never creates a
-`Question` or `Post` row and never writes to ChromaDB. It never pulls a model and never falls
-back to another model.
+`Question` or `Post` row and never writes to ChromaDB. It never falls back to another
+model.
 
 #### 4.5.2 `run_pipeline`
 
@@ -770,10 +827,7 @@ PipelineResult(matched, chunks, answer, metrics)`:
 
 1. Take `t0 = psutil.cpu_times()` (a snapshot; no shared state, unlike
    `psutil.cpu_percent(interval=None)`, whose module-wide baseline overlapping calls would reset).
-2. Use `get_collection` (never `get_or_create_collection`) and count the collection. Missing or empty → `ConflictError` (409). Then check `generation_model` against Ollama `GET /api/tags` (exact tag match, `qwen2.5:1.5b`).
-   Missing → `ModelNotAvailableError`. Check `profile.embedding_model` against Infinity
-   `GET /models`. Missing → `ModelNotAvailableError`. If Infinity doesn't answer (still
-   starting or loading models) → `ServiceUnavailableError` (503), not 422.
+2. Use `get_collection` (never `get_or_create_collection`) and count the collection. Missing or empty → `ConflictError` (409). Then check `generation_model` against `GENERATION_MODELS` and `profile.embedding_model` against `EMBEDDING_MODELS`. Not in the list → `ModelNotAvailableError`.
 3. Embed `profile.query_prefix + question` with `profile.embedding_model`. Record
    `embedding_time_ms`.
 4. Query collection `c{course_id}-{profile.name}` for `n_results = min(RAG_TOP_K, count)` results (`RAG_TOP_K` = 4), with documents,
@@ -783,13 +837,14 @@ PipelineResult(matched, chunks, answer, metrics)`:
    chunk that the context budget drops in step 7, so it shows exactly the context the model saw.
 6. If not matched: `answer = null`, `generation_time_ms = 0`. Skip to step 9.
 7. Build the prompt (4.5.3), applying the context budget (4.3.2). A chunk that the budget
-   drops is removed from `chunks` too. `matched` doesn't change: the budget always keeps at least one chunk. Call Ollama
-   `/api/chat`. Record `generation_time_ms`.
+   drops is removed from `chunks` too. `matched` doesn't change: the budget always keeps at least one chunk. Call OpenAI
+   (4.3.2). Record `generation_time_ms`.
 8. `answer` = the model's message content, trimmed.
 9. Take `t1 = psutil.cpu_times()`. `cpu_percent = 100 × (busy(t1) − busy(t0)) / (total(t1) −
    total(t0))`, where `total` is the sum of all fields and `busy = total − idle − iowait`; `0.0`
    if the total didn't change. This is the host-wide average CPU over the call. Inside Docker,
-   `/proc/stat` shows the whole host, so the number includes Ollama's and Infinity's CPU.
+   `/proc/stat` shows the whole host, so the number describes our server only. OpenAI's work is not in it. The field stays because the
+   contract is fixed, but it no longer compares models.
 
 The auto-answer builds citations from `chunks` (4.1.5). Compare returns `source_url` as stored
 in the metadata (4.1.3).
@@ -854,7 +909,8 @@ Unique `(resource_id, profile_id)`.
 
 | Endpoint | Request | Response | Errors |
 |---|---|---|---|
-| `GET /embedding-models` | — | `{"models": [str]}` from Infinity | 503 |
+| `GET /embedding-models` | — | `{"models": [str]}`: `EMBEDDING_MODELS`, the default first | |
+| `GET /generation-models` | — | `{"models": [str]}`: `GENERATION_MODELS`, the default first | |
 | `GET /profiles` | — | `[ProfileOut]` | |
 | `POST /profiles` | `{name, embedding_model, query_prefix = "", chunking}`; `chunking` must have `web`, `markdown`, `pdf` entries in one of the two shapes in 4.4.1. Validation: the Pydantic models in `schemas/rag.py` (4.4.1): sizes (`chunk_size`, `max_size`, `fallback.chunk_size`) 20–500 words, unknown keys rejected, `method` required, `semantic` needs a `fallback`, `0 ≤ chunk_overlap < chunk_size`, `unit` must be `"sentence"`, the semantic `similarity_threshold` (a chunking setting, unrelated to the retrieval threshold) in 0–1. | `201 ProfileOut`. Creates the ChromaDB collection (cosine). Ingests nothing. | 409 duplicate name; 422 bad name, unknown model, bad `chunking` |
 | `DELETE /profiles/{id}` | — | 204. Deletes the collection and its `resource_ingestions` rows. | 409 if it is the active profile, or if any of its ingestions is `PENDING`/`RUNNING` |
@@ -887,7 +943,7 @@ Plus `POST /api/courses/{course_id}/questions/{question_id}/ai-answer` (4.2.4).
 #### 4.6.3 Fetching and normalizing
 
 - **URL safety** (`url_safety.py`). The backend can reach internal services (`chromadb`,
-  `ollama`, `mysql`, …), so a staff-entered URL must not point at them.
+  `mysql`, `redis`, …), so a staff-entered URL must not point at them.
   - `check_fetch_url` (syllabus, schedule): scheme `https` (also `http` when `APP_ENV` is
     development). Reject a URL with user information (`user:pass@`). Resolve the host and reject it unless every resolved address is global (`ipaddress.ip_address(...).is_global`; unwrap an IPv4-mapped IPv6 address first). Reject hosts without a dot (Compose service names). Checked when the resource is created **and** before every fetch.
   - Redirects are followed by hand, at most 5, and every hop's URL goes through
@@ -961,7 +1017,7 @@ one-factor-at-a-time comparison needs.
    1. Run the profile's fallback chunker on each unit (4.4.2) and build each chunk's metadata,
       including the fragment anchors for `URL`-origin web pages (4.1.4). More than 5000 chunks
       makes this profile `FAILED` (`Too many chunks`).
-   2. Embed the chunks through Infinity, 16 per request. One failed request fails this profile.
+   2. Embed the chunks through OpenAI, 64 per request, one request after the other. One request that still fails after its retries fails this profile.
    3. In ChromaDB: list the resource's old IDs (`get(where={"resource_id": id}, include=[])`),
       `upsert` the new chunks in batches of at most `client.get_max_batch_size()` (IDs are
       deterministic, 4.1.2), then `delete(ids=old − new)`. The old chunks stay until the new ones
@@ -989,8 +1045,7 @@ never used, so the system never cites its own unverified answers. Follow-ups are
 
 One thread gives exactly one chunk, with ID `qa:{question_id}`:
 
-- **Embedded text:** `title + "\n\n" + body` of the question only. MiniLM truncates long input.
-  A new question also matches an old question better than it matches an old question plus its
+- **Embedded text:** `title + "\n\n" + body` of the question only. A new question also matches an old question better than it matches an old question plus its
   answer.
 - **Document text (sent to the LLM):** `Q: {title}\n{body}\n\nA: {answer body}`, capped at 600 words. If it is longer, the answer is cut first, then the question body, and the text ends with ` …`.
 
@@ -1004,7 +1059,7 @@ accepted after the last sync isn't retrievable until the next sync. Run a sync a
 1. A student posts a question. `create_question` commits it and returns the response.
 2. After the response is sent, `answer_question_task` runs (4.2.4).
 3. If a chunk scores at or above the course threshold, and the answer is not a refusal, an AI
-   post with citations appears in the thread, usually within 10–60 s.
+   post with citations appears in the thread, usually within a few seconds.
 4. Otherwise nothing is posted. The question waits for a human.
 5. Staff can accept the AI post, or retry the AI answer if it never appeared.
 
@@ -1022,13 +1077,9 @@ A restart (a deploy, a crash, or `--reload` in development) kills running tasks.
   `error = "Interrupted by restart"`. The staff UI then shows the truth, and staff can re-sync.
 - **Retry.** Ingestion: the re-sync button. AI answers: the "Retry AI answer" endpoint and
   button (4.2.4).
-- **Operational rule.** Don't redeploy while an ingestion runs on the VM. Every deploy
+- **Operational rule.** Don't redeploy while an ingestion runs on the server. Every deploy
   restarts the backend.
-- **Warm-up.** After pulling or restarting Ollama, send one `/rag/compare` call for each
-  generation model and wait for it, before the harness runs. The first call loads the model and
-  can be slow.
-- **Order on the VM.** Ingest every profile first. Then run the harness. Don't use the VM for
-  anything else during the harness run, so the CPU metrics aren't skewed.
+- **Order for an evaluation.** Ingest every profile first. Then run the harness.
 
 ### 4.9 Tests
 
@@ -1036,8 +1087,10 @@ Integration tests (`tests/integration/` at the repository root, next to the exis
 `test_qa_flow.py` and `test_security.py`, against the live stack). They reuse the existing
 `tests/integration/conftest.py` login fixtures and add one session fixture in the same file:
 it creates a fresh course with a staff user, a student and an outsider, a `sliding-window`
-profile, and one uploaded syllabus synced into it, and enables RAG with `qwen2.5:1.5b`. The
-stack must already have that model pulled and MiniLM loaded in Infinity. They assert behavior,
+profile, and one uploaded syllabus synced into it, and enables RAG with `gpt-6-luna`. These tests call
+the real OpenAI API, which costs a few cents at most. The fixture reads `OPENAI_API_KEY` from the
+environment or from `.env`, and skips every test that needs OpenAI when it is empty. The other
+integration tests still run. They assert behavior,
 including errors and access control:
 
 - `test_rag_ingestion.py`
@@ -1070,60 +1123,74 @@ including errors and access control:
     gives `matched: false`, `answer: null`, `retrieved_chunks: []`. (Not 1.0: a question that
     repeats an ingested Q&A thread word for word can score 1.0.)
 
-Unit tests (`tests/unit/`): markdown section split with line ranges (including headings inside
+Unit tests (`tests/unit/`): the OpenAI client with a mock transport (the exact request body, order by `index`, batches of 64, each row of the error table in 4.3.2, the total time limit, and that the key is in no log line and no error message), markdown section split with line ranges (including headings inside
 code fences), the sliding window with overlap, Text Fragment encoding of `-`, `,` and `&`, the GitLab URL rules in `build_citation`, URL safety (private and IPv4-mapped addresses, user information, redirect hops), and HTML normalization (nested blocks, `<br>`, a `header` that holds the title).
 
 Manual check before a release: open 5 syllabus and schedule citations from the demo course in
 Chrome and Firefox and confirm the highlight. Record the result in the pull request.
 
-The existing tests stay unchanged and must still pass.
+The tests that don't name an old model or service stay unchanged and must still pass.
 
 ### 4.10 Evaluation setup
 
+**The invented course.** All content is written for this project. No real person, school or course is
+in it, so it has no license and no privacy limits, and we know the right answer to every question.
+
+| Path under `eval/sample_data/` | Contents |
+|---|---|
+| `web/syllabus.html` | "Web Application Development": staff, office hours, scoring, late policy, groups, integrity, exams |
+| `web/schedule.html` | Weeks 1 to 10 |
+| `repo/lecture-notes/` | Markdown notes for weeks 2, 4, 7, 8 and 9; PDFs `http-and-rest.pdf` (5 pages) and `llm-basics.pdf` (3 pages) |
+| `repo/weather-dashboard/`, `repo/chat-server/` | The two assignments: README, API or protocol, design notes, FAQ |
+| `repo/guides/` | Setup, Git workflow, exam review, troubleshooting |
+| `threads.json` | 12 Q&A threads and 3 categories, for the seed script |
+
+`guides/troubleshooting.md` has one section of more than 180 words on purpose, so that the fallback
+chunker runs. `threads.json` is outside `repo/`, so the zip upload doesn't contain it. Its shape is
+`{"description", "categories": [[name, description]], "threads": [{"title", "body", "categories",
+"answer", "accepted", "closed"}]}`. A thread may use a category from the file or one that
+`seed_demo.py` already creates for the course.
+
 **Courses.**
 
-- **Eval course** = the seeded "Modern Software Development" course. It must be this
-  course, because ground-truth questions q12 and q13 come from its seeded threads. Its
-  `course_id` on the VM goes into `eval/configs.json`.
+- **Eval course** = the seeded "Web Application Development" course. It must be this course, because
+  ground-truth questions q12 and q13 come from its seeded threads. Its `course_id` goes into
+  `eval/configs.json`.
   - Uploads: `syllabus.html` (`SYLLABUS`) and `schedule.html` (`SCHEDULE`) with GitLab blob URLs
     as original locations, and the `eval/sample_data/repo/` zip (`REPOSITORY`) (4.1.3).
   - Q&A history synced.
   - Profiles: `sliding-window`, `type-tailored`, `embedding-alt` (4.4.3).
   - Auto-answer enabled with the baseline settings. Enable it **after** `scripts/seed_demo.py` has run; otherwise each seeded question starts an AI job.
-  - `scripts/seed_demo.py` already (no change needed) marks some seeded threads accepted and
-    closes others through the normal API, so the Q&A sync
-    has threads that meet 4.6.5's rule. Check after the first sync that the threads behind q12
-    and q13 were ingested (`chunk_count`, or a compare call with their wording).
-- **Demo course** = a new course for the live resources, created by an admin in the existing
-  admin app (Courses page), like any other course. The live syllabus and schedule are
-  registered by URL, so their citations highlight the passage. A course repository can be
-  registered by URL (clone). Auto-answer is enabled.
+  - The seed script marks some threads accepted and closes others through the normal API, so the Q&A
+    sync has threads that meet 4.6.5's rule.
+- **Demo course** (optional) = a course that an admin creates in the admin app, with a syllabus and
+  schedule registered by URL, so their citations highlight the passage.
 
-**Calibration.** `eval/calibration.json` holds our own questions, kept separate from
-`ground_truth.json` so we don't tune on the test set: about 15 in-scope questions (worded
-differently from the ground truth) and 10 out-of-scope questions. `eval/calibrate.py` sends
-them to `/rag/compare` on the baseline profile at threshold 0 and prints the top-1 scores. A chunk with a negative score is never kept, so a question whose best chunk scores below 0 prints `none` and counts as 0.
+**Ground truth.** `q01`–`q28` in `eval/ground_truth.json`. `q14` is far from the course. `q27` and `q28`
+are hard negatives: they use words from the course, but no content answers them. Retrieval can still
+match them, and then the harness counts a wrong no-match. Read the answer: "the context doesn't say"
+is correct behavior.
+
+**Calibration.** `eval/calibration.json` holds separate questions, so we don't tune on the test set: 24
+in-scope questions and 16 out-of-scope questions. `eval/calibrate.py` sends them to `/rag/compare` on
+the baseline profile at threshold 0 and prints the top-1 scores. A chunk with a negative score is
+never kept, so a question whose best chunk scores below 0 prints `none` and counts as 0. Each call at
+threshold 0 also generates an answer, so a calibration costs about as much as 40 answers.
 
 - Default threshold: between the highest out-of-scope score and the lowest correct in-scope
   score. If the two ranges overlap, take the value with the fewest errors and record the overlap.
 - Second threshold for the threshold axis: a value that changes `matched` for several
   questions, so the comparison shows a real behavioral difference (axis 3).
 
-**Calibration result (2026-10-22, baseline profile on the VM, 14 in-scope and 10 out-of-scope
-questions, measured on an earlier and larger version of the evaluation corpus; re-run
-`eval/calibrate.py` on the current corpus before relying on the exact numbers).** The lowest in-scope top-1 score is 0.315 and the highest out-of-scope score is 0.440,
-so the ranges overlap. Errors at each value: 0.33 to 0.38 give 2 errors (one on-topic question
-unanswered, one off-topic question answered: "What time does the library close?" at 0.440);
-0.45 gives 5 errors (5 on-topic questions unanswered, 0 wrong answers). Chosen values: default
-**0.36**, second threshold for axis 3 **0.45** (changed to 0.54 on 2026-10-24: every
-ground-truth question scored at least 0.486, so 0.45 changed nothing in the report; 0.54 changed
-`matched` for three questions and stayed 0.010 below the lowest question that stays answered). The sample is small, and the scores belong to the
-MiniLM profile. A course that already saved its RAG settings keeps its saved threshold; change it
-on the RAG settings page.
+**Current value: 0.36, not valid for OpenAI yet.** It was measured on 2026-10-22 with the old MiniLM
+model. Scores from different embedding models can't be compared. Keep 0.36 in the code only until the
+first calibration with `text-embedding-3-small`, then replace it and record the result here. Don't
+enable auto-answer in a course with real students before that. A course that already saved its RAG
+settings keeps its saved threshold.
 
 **`eval/configs.json`.** One baseline (`sliding-window`, the default threshold, the baseline
-guardrail verbatim, `qwen2.5:1.5b`) and one comparison per axis, each changing exactly one
-field. Two alternative system prompts. At least one other generation model, pulled on the VM.
+guardrail verbatim, `gpt-6-luna`) and one comparison per axis, each changing exactly one
+field. Two alternative system prompts. `gpt-6.1-terra` as the other generation model.
 
 ---
 
@@ -1131,26 +1198,26 @@ field. Two alternative system prompts. At least one other generation model, pull
 
 - **q12 and q13 can never be retrieval hits.** Their `expected_source` is
   `"in-app thread (seeded by scripts/seed_demo.py)"`, and no URL contains that text. The best
-  possible hit rate is 11/13. We don't change the harness or fake a `source_url`. The answers are
+  possible hit rate is 23/25. We don't change the harness or fake a `source_url`. The answers are
   still compared by hand.
-- **One threshold doesn't fit all profiles.** MiniLM and gte-Qwen2, and different chunk sizes,
+- **One threshold doesn't fit all profiles.** The two embedding models, and different chunk sizes,
   produce different score ranges. The embedding and chunking comparisons use the baseline
   threshold, so they partly measure calibration. Any report of the results must say this.
-- **Uploaded web pages have no highlight.** Their citations open the GitLab page without a
-  fragment.
+- **Uploaded pages with a GitLab blob URL show no highlight.** GitLab shows the source, not the page
+  text, so the browser may not find the fragment. The link still opens the right file.
 - **Text Fragment anchors aren't checked for uniqueness.** If the first 5 words also appear
   earlier on the page, the browser highlights the earlier place.
 - **Anchors can span block elements.** If a chunk's first or last 5 words cross a block boundary
   (heading to paragraph, list item to list item), the browser may not match them. The link still
   opens the right page, with no highlight.
-- **Answer tasks and compare calls share the CPU with ingestion.** The ingestion lock doesn't
-  cover them. That's why 4.8 says to finish ingesting before running the harness.
+- **The AI depends on OpenAI.** During an outage, or when the credit is used up, there are no AI
+  answers and no syncs. Questions wait for staff, and staff can retry later.
+- **OpenAI can change or retire a model.** The names have no dated snapshot. After a change, answers can
+  differ. A new embedding model always needs a new profile and a new sync.
 - **Q&A isn't synced automatically.** Newly closed or accepted threads need a staff sync.
 - **Restarts lose background tasks.** See 4.8.
-- **Temperature 0 isn't fully deterministic.** A seed and temperature 0 reduce the variation
-  between harness runs, but they don't remove it.
-- **Word counts approximate token counts.** Code, URLs and tables use more tokens per word, so
-  MiniLM can truncate such a chunk. There is no token-based guard.
+- **Answers vary between runs.** We send no temperature and no seed, so two harness runs can give
+  different wording. Compare facts, not text.
 - **The refusal rule is a heuristic.** It can skip a short answer whose first sentence says
   "not enough information" and then answers anyway. The sentence split can also miss an
   abbreviation followed by a capital letter ("Dr. Smith").
@@ -1177,20 +1244,13 @@ field. Two alternative system prompts. At least one other generation model, pull
 
 ## 6. Open items
 
-- **Live course site URL** for the demo course's syllabus and schedule. Set it per deployment.
-- ~~**Exact image tags**~~ Done in step 1: `ollama/ollama:0.40.3`,
-  `michaelf34/infinity:0.0.77-cpu` (through `infinity/Dockerfile`), `chromadb/chroma:1.5.9` with
-  `chromadb-client==1.5.9`.
-- ~~**Step 0 result**~~ (4.3.4). PASS for both models, run on 2026-10-22 on the VM. All 10
-  sentences have cosine 1.000000 for gte-Qwen2 (size 1536) and MiniLM (size 384). The Hugging Face
-  configs show `pooling_mode_lasttoken` and `pooling_mode_mean_tokens`. Infinity was
-  `michaelf34/infinity:0.0.77-cpu`. The reference used `transformers==4.49.0` and
-  `sentence-transformers==3.3.1` (the versions inside that image). Newer `transformers` releases
-  cannot run the gte-Qwen2 model code (`rope_theta`, then `DynamicCache.get_usable_length`).
-  Infinity's torch engine also runs `sentence-transformers`, so the check confirms that Infinity
-  applies each repo's pooling config, which is what 4.3.4 asks.
-- ~~**Second generation model**~~ `qwen2.5:3b`, checked in the Ollama library on 2026-10-22. It
-  is in `eval/configs.json` and must be pulled on the VM before the harness runs.
+- **The threshold for `text-embedding-3-small`.** Needs the key (4.10).
+- **`temperature: 0`.** With the key, send one call with `temperature: 0` to each generation model. If
+  both accept it together with `reasoning_effort: "none"`, add it to the request, because it makes
+  answers more repeatable. If one rejects it, keep the request as it is.
+- **GitHub repositories.** Cloning works only from `GITLAB_HOST`. The way around it is a zip upload. Its
+  citations then link to the file, without a line range. GitHub support needs its own token setting,
+  URL check and link rules, and is not part of the migration.
 
 ---
 
@@ -1256,3 +1316,18 @@ and low). This revision fixed them as follows:
 - Production uvicorn runs with `--proxy-headers --forwarded-allow-ips='*'`, so the 5 per 15 minutes login limit is per client address, not shared by the whole site (section 4.8).
 - Uploaded web pages also get Text Fragment anchors, on their original location URL (4.1.4). Before, only pages from a URL had them, so uploaded pages got no precise citation. If the original location page differs from the upload, the browser finds no match and opens the page at the top, as the plain link did.
 - The seeded eval course is now named "Modern Software Development" (section 4.10). Its threads are unchanged, so the ground truth still applies.
+
+**OpenAI migration (2026-12-25), designed, not implemented yet.** The owner decided to run no local AI
+model:
+
+- OpenAI replaces Ollama and Infinity (4.3). ChromaDB stays. The pooling check (old 4.3.4) goes away,
+  because it only checked Infinity.
+- Allowed model lists replace the model checks against the running services (4.3.2, 4.5.1), so an
+  unknown model now fails before any network call.
+- New: retry and error rules for the OpenAI API (4.3.2), cost and privacy (4.3.4), the
+  `generation-models` endpoint (4.6.2), and the order of the work (2.4).
+- The invented course grew from about 7 KB to about 40 KB, the ground truth from 14 to 28 questions, and
+  the calibration set from 22 to 40 (4.10).
+- The eval course will be named "Web Application Development", which is the name in its syllabus. This
+  replaces the rename above.
+- The entries above this one describe the old local models and stay as history.
