@@ -485,14 +485,13 @@ set `author_role`.
 
 - `serialize_post` adds `citations` (the stored list, or `[]`). `PostResponse` gets
   `citations: list[CitationOut] = []`. `author_role` stays a plain `str` and can now be `"AI"`.
-- Student and staff `QuestionDetailPage`: a post with `author_role === 'AI'` shows an
-  "AI-generated" badge next to the author name and a "Sources" list below the body. Each citation
-  is a link (`target="_blank"`, `rel="noopener noreferrer"`) with its label as the text.
-- The answer appears without a reload for the student who asked. `AskQuestionPage` opens the thread with
-  the navigation state `justAsked`. `QuestionDetailPage` then loads the thread every 2 s for up to 90 s
-  (the slowest task takes 75 s, see 4.3.2). It stops when an AI post appears or the thread closes. It
-  shows no "please wait" text, because the page can't know if the AI will answer. A reply that lacks a post
-  already on the page is out of date and is ignored. Other readers still need a reload.
+- Both apps show a post with `author_role === 'AI'` as "Course assistant", "AI-generated", with a "Sources"
+  list below the body (`frontend/shared/board/PostView.tsx`). Each citation is a link (`target="_blank"`,
+  `rel="noopener noreferrer"`) with its label as the text. A URL that is not http or https is plain text.
+- `QuestionDetail` has `ai_answering`: true while an answer task for the question is scheduled or running
+  (`ANSWERS_IN_FLIGHT`). While it is true, the thread says that the assistant reads the course materials and
+  loads again every 2 s. Otherwise an open thread loads again every 15 s and when the tab gets the focus.
+  This is the same for every reader (`frontend/shared/board/useThread.ts`).
 - Acceptance: `PATCH …/posts/{p}/accept` and `set_post_accepted` don't change. They don't check
   the author, and the AI post is an `ANSWER`, so staff accept it like any other answer. The post
   is visible as soon as it is created. There is no pre-approval step.
@@ -543,7 +542,7 @@ depends on the wording of the models, so **check it again when you change `GENER
 
 **Retry.** `POST /api/courses/{course_id}/questions/{question_id}/ai-answer`, staff only
 (`require_course_staff`). It returns 409 if the thread is closed, already has an AI post, already has an answer task running, or 4 answer tasks are already running. Otherwise it schedules `answer_question_task` and returns
-`202 {"status": "scheduled"}`. The staff app shows a "Retry AI answer" button on open threads with no AI post. After a click, the app polls the thread every 3 s for up to 180 s. The slowest task is a 15 s embedding plus a 60 s generation (4.3.2). If no AI post appears, it shows "No AI answer was posted (no match, or the model declined). See the backend log."
+`202 {"status": "scheduled"}`. The staff app shows an "Ask the assistant" button on open threads with no AI post. After a click, the thread follows `ai_answering` (4.2.3). If the task ends with no AI post, the page says that a person needs to reply. The backend log has the reason.
 
 "Already running" uses an in-process set `ANSWERS_IN_FLIGHT` of question IDs. Whoever schedules
 the task (`create_question` or the retry endpoint) adds the ID **before** scheduling it, in the
@@ -1489,4 +1488,6 @@ migration plan and the older text. The main changes:
 - Every write endpoint commits before its response is sent. Before, 8 admin and category endpoints
   committed after it, so a client that acted at once could miss its own change. The integration tests
   found this.
-- The student page loads a new thread again until the AI answer appears (4.2.3).
+- Threads and boards load again by themselves, and `QuestionDetail` has `ai_answering` (4.2.3).
+- The interface was rebuilt (`docs/plans/ui-redesign.md`). The three apps now share `frontend/shared/`. The
+  `frontend/` paths in section 2 name the files before that. "Retry AI answer" is now "Ask the assistant".

@@ -71,6 +71,7 @@ The apps used to copy each file three times. They now share `frontend/shared/`:
 | `vite.base.ts` | One Vite configuration, with the port and the path of each app as input |
 | `lib/api.ts` | `createApi(surface)`. A 401 on a signed-in request ends the session and opens the login page |
 | `lib/useLive.ts` | Loads data again every 15 s while the tab is visible, and when it gets the focus |
+| `lib/useLoad.ts`, `lib/useShortcuts.ts` | The data of one page, and the single-key shortcuts |
 | `lib/course.tsx`, `lib/theme.ts`, `lib/types.ts`, `lib/utils.ts` | Course choice, theme (system, light, dark), API types, formats |
 | `ui/` | Button, fields, dialog, menu, segmented control, switch, seal, toast, text renderer, shell, login |
 | `board/` | Board, list, thread and composer. `isStaff` switches the staff actions on |
@@ -81,9 +82,10 @@ built. Each app keeps its own `package.json`, build and URL.
 ### Live updates
 
 - The thread loads again every 15 s while the tab is visible, and at once when the tab gets the focus.
-- After a student posts a question, the thread loads every 2 s until the AI answer appears, for at most
-  90 s. Staff who ask for an AI answer again wait at most 180 s.
-- A response that lacks a post which is already on the page is old, so the page ignores it.
+- The API says when the assistant works on a question (`ai_answering`). The thread then loads every 2 s and
+  says so, for every reader. It stops when the task ends.
+- Responses can arrive in the wrong order. The page shows a response only if no newer request has already
+  answered, and a change by the reader makes every earlier request old.
 - A background load that fails keeps the content and shows no error.
 
 ### Post text

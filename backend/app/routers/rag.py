@@ -69,7 +69,7 @@ router = APIRouter(tags=["rag"])
 logger = structlog.get_logger()
 
 # ---------------------------------------------------------------------------
-# Retry AI answer (staff)
+# Ask the assistant (staff)
 # ---------------------------------------------------------------------------
 
 

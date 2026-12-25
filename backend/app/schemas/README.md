@@ -69,7 +69,7 @@ Two config patterns appear throughout:
     `category_id`.
   - `QuestionSummary` — one row in the question list: status, author,
     categories, `post_count`, `has_accepted_answer`.
-  - `QuestionDetail` — the full thread: the question plus its `posts`, and
+  - `QuestionDetail` — the full thread: `ai_answering` (an AI answer task runs now), the question plus its `posts`, and
     who closed it / when.
 - **Posts:**
   - `PostCreate` — `kind` (`ANSWER` or `FOLLOWUP`) and `body`. The client
