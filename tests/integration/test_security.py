@@ -8,7 +8,12 @@ bypass. A failure here means a security regression, not a feature bug.
 """
 from __future__ import annotations
 
+import base64
+import json
+
 import httpx
+
+from .conftest import login_as_netid
 
 
 def admin_headers(token: str) -> dict:
@@ -214,3 +219,27 @@ class TestUploadSizeCap:
             timeout=15,
         )
         assert r.status_code == 413
+
+
+class TestCourseAccessChanges:
+    def test_grant_and_revoke_apply_to_the_next_request(
+        self, base_url, admin_token, course_id
+    ):
+        """A write must be committed before its response is sent. Otherwise a
+        client that acts at once can miss its own change."""
+        token = login_as_netid(base_url, admin_token, course_id, "STUDENT")
+        with httpx.Client(
+            base_url=base_url, headers=admin_headers(admin_token)
+        ) as admin, httpx.Client(
+            base_url=base_url, headers=admin_headers(token)
+        ) as student:
+            payload = token.split(".")[1]
+            user_id = json.loads(base64.urlsafe_b64decode(payload + "=="))["sub"]
+            access = f"/api/admin/users/{user_id}/course-access"
+            page = f"/api/courses/{course_id}/categories"
+            for _ in range(20):
+                assert admin.delete(f"{access}/{course_id}").status_code == 204
+                assert student.get(page).status_code == 404
+                r = admin.post(access, json={"course_id": course_id, "role": "STUDENT"})
+                assert r.status_code == 204
+                assert student.get(page).status_code == 200

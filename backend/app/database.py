@@ -26,6 +26,8 @@ class Base(DeclarativeBase):
 
 
 async def get_db() -> AsyncSession:
+    # FastAPI runs the code after `yield` when the response is already sent. A write
+    # endpoint must therefore commit itself, or the client's next request can miss it.
     async with AsyncSessionLocal() as session:
         try:
             yield session

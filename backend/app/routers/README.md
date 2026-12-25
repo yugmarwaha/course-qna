@@ -24,10 +24,10 @@ All five routers are mounted in `../main.py` under the `/api` prefix.
   `Depends(require_course_member)`, `Depends(require_course_staff)`, or
   `Depends(require_admin)`. A dependency that isn't otherwise used is named
   `_`.
-- **Commits:** most write endpoints call `await db.commit()` before building
-  the response. A few (e.g. update/delete category, update user, course-access
-  grant/revoke) rely on `get_db()` in `../database.py` committing after the
-  endpoint returns. Either way, an exception rolls everything back.
+- **Commits:** every write endpoint calls `await db.commit()` before it returns.
+  `get_db()` in `../database.py` also commits, but only after the response is
+  sent, so a client that acts at once could miss its own change. An exception
+  rolls everything back.
 - **Q&A responses** go through `qa_service.serialize_*` before returning,
   since `QuestionDetail` / `QuestionSummary` are built from dicts.
 - Errors are raised as `QnaError` subclasses and turned into JSON by the

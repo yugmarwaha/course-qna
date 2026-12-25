@@ -93,6 +93,8 @@ async def update_course(
         course.name = body.name
     if body.semester is not None:
         course.semester = body.semester
+    await db.commit()
+    await db.refresh(course)
     return course
 
 
@@ -179,6 +181,8 @@ async def patch_roster_entry(
         entry.full_name = body.full_name.strip()
     if body.email is not None:
         entry.email = str(body.email).lower()
+    await db.commit()
+    await db.refresh(entry)
     return entry
 
 
@@ -325,6 +329,8 @@ async def update_user(
         user.password_hash = hash_password(body.password)
     if body.role is not None:
         user.role = body.role
+    await db.commit()
+    await db.refresh(user)
     return user
 
 
@@ -340,6 +346,7 @@ async def delete_user(
     if user.role == "ADMIN":
         raise ConflictError("Cannot delete an admin account")
     await db.delete(user)
+    await db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +381,7 @@ async def grant_course_access(
         db.add(
             UserCourseAccess(user_id=user_id, course_id=body.course_id, role=body.role)
         )
+    await db.commit()
 
 
 @router.delete("/users/{user_id}/course-access/{course_id}", status_code=204)
@@ -395,3 +403,4 @@ async def revoke_course_access(
             f"No course access record for user {user_id} / course {course_id}"
         )
     await db.delete(access)
+    await db.commit()

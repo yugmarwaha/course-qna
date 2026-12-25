@@ -10,8 +10,8 @@ actual work against the database.
 
 - Functions are `async` and take an `AsyncSession` (`db`) as the first argument.
 - Services call `db.flush()` (so new rows get IDs) but generally **don't
-  commit** — the router or `get_db()` in `../database.py` commits at the end of
-  the request and rolls back on any exception. The exception is
+  commit** — the router commits before it returns, and `get_db()` in
+  `../database.py` rolls back on any exception. The exception is
   `bootstrap.py`, which runs outside a request and opens its own session.
 - Expected failures raise `QnaError` subclasses (`NotFoundError`,
   `ConflictError`, ...) from `common/exceptions.py`.
