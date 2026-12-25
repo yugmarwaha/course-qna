@@ -1,0 +1,76 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R 12 0 R] /Count 5 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 520] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 411 >>
+stream
+BT /F1 24 Tf 60 440 Td (HTTP Requests and Responses) Tj /F1 14 Tf 0 -30 Td 0 -28 Td (A request has a method, a path, headers and an optional body.) Tj 0 -28 Td (A response has a status code, headers and an optional body.) Tj 0 -28 Td (HTTP is stateless: the server does not remember the request before this one.) Tj 0 -28 Td (Cookies or tokens carry the identity of the user from one request to the next.) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 520] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 404 >>
+stream
+BT /F1 24 Tf 60 440 Td (Methods: Safe and Idempotent) Tj /F1 14 Tf 0 -30 Td 0 -28 Td (GET is safe. It must not change data on the server.) Tj 0 -28 Td (PUT and DELETE are idempotent: two equal requests leave the same state as one.) Tj 0 -28 Td (POST is not idempotent. A repeated POST can create two records.) Tj 0 -28 Td (To retry a POST safely, send an idempotency key that the server remembers.) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 520] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 447 >>
+stream
+BT /F1 24 Tf 60 440 Td (Status Codes You Will Use) Tj /F1 14 Tf 0 -30 Td 0 -28 Td (200 OK, 201 Created, 204 No Content.) Tj 0 -28 Td (400 the request is malformed. 401 you are not logged in.) Tj 0 -28 Td (403 you are logged in but not allowed. 404 the resource does not exist.) Tj 0 -28 Td (409 the request conflicts with the current state. 429 too many requests.) Tj 0 -28 Td (500 the server has a bug. 502 a server behind this one failed.) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 520] /Resources << /Font << /F1 3 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 397 >>
+stream
+BT /F1 24 Tf 60 440 Td (Caching with ETag) Tj /F1 14 Tf 0 -30 Td 0 -28 Td (The server sends an ETag header that identifies this version of the resource.) Tj 0 -28 Td (The browser sends it back in If-None-Match.) Tj 0 -28 Td (If nothing changed, the server replies 304 Not Modified with no body.) Tj 0 -28 Td (Cache-Control: no-store forbids caching. no-cache allows it but requires a check.) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 520] /Resources << /Font << /F1 3 0 R >> >> /Contents 13 0 R >>
+endobj
+13 0 obj
+<< /Length 425 >>
+stream
+BT /F1 24 Tf 60 440 Td (Designing REST Paths) Tj /F1 14 Tf 0 -30 Td 0 -28 Td (Use nouns for paths and methods for actions: DELETE /rooms/7, not /deleteRoom.) Tj 0 -28 Td (Use query parameters for filters and sorting: /messages?room=7&limit=50.) Tj 0 -28 Td (Return errors in one format with a stable code and a readable message.) Tj 0 -28 Td (Add a version, such as /v2, only for a change that breaks existing clients.) Tj ET
+endstream
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000141 00000 n 
+0000000211 00000 n 
+0000000337 00000 n 
+0000000799 00000 n 
+0000000925 00000 n 
+0000001380 00000 n 
+0000001506 00000 n 
+0000002004 00000 n 
+0000002132 00000 n 
+0000002581 00000 n 
+0000002709 00000 n 
+trailer
+<< /Size 14 /Root 1 0 R >>
+startxref
+3186
+%%EOF
