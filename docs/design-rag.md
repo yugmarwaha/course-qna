@@ -75,7 +75,7 @@ the exact source location. If no chunk is similar enough, the system does nothin
 question waits for a human, as it does today.
 
 We also add `POST /api/courses/{course_id}/rag/compare`. This dry-run endpoint lets the
-provided harness (`eval/compare_harness.py`) compare RAG configurations along five axes.
+evaluation harness (`eval/compare_harness.py`) compare RAG configurations along five axes.
 
 Everything runs locally in Docker Compose: Ollama (generation), Infinity (embeddings) and
 ChromaDB (vector store). No external AI API is used.
@@ -1082,7 +1082,7 @@ The existing tests stay unchanged and must still pass.
 
 **Courses.**
 
-- **Eval course** = the seeded "AI-Assisted Software Development" course. It must be this
+- **Eval course** = the seeded "Modern Software Development" course. It must be this
   course, because ground-truth questions q12 and q13 come from its seeded threads. Its
   `course_id` on the VM goes into `eval/configs.json`.
   - Uploads: `syllabus.html` (`SYLLABUS`) and `schedule.html` (`SCHEDULE`) with GitLab blob URLs
@@ -1255,3 +1255,4 @@ and low). This revision fixed them as follows:
 - Query embedding waits 60 s instead of 20 s. On the VM CPU, gte-Qwen2 queries usually take about 1 s, but some took 10 to 13 s and one went over 20 s, so the harness stopped on a 503 (section 4.3.2). The worst case of 60 s + 150 s can pass the harness's 180 s.
 - Production uvicorn runs with `--proxy-headers --forwarded-allow-ips='*'`, so the 5 per 15 minutes login limit is per client address, not shared by the whole site (section 4.8).
 - Uploaded web pages also get Text Fragment anchors, on their original location URL (4.1.4). Before, only pages from a URL had them, so uploaded pages got no precise citation. If the original location page differs from the upload, the browser finds no match and opens the page at the top, as the plain link did.
+- The seeded eval course is now named "Modern Software Development" (section 4.10). Its threads are unchanged, so the ground truth still applies.

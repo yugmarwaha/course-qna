@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
 Seed two demo courses into a running QnA backend with realistic, entirely
-synthetic historical Q&A — no real student data (see the project's FERPA
-note in course_design.md; this script only ever invents content).
+synthetic historical Q&A — no real student data (this script only ever
+invents content).
 
 Creates, per course:
   - The course itself
   - A handful of staff-managed categories mirroring a real course support board
   - A batch of historical question threads across those categories, each
     with an answer; some are marked accepted, and a couple are closed —
-    so the RAG feature you build later has real thread history to ingest
-    and real "closed thread" / "accepted answer" states to reason about.
+    so the RAG feature has realistic thread history to ingest
+    and "closed thread" / "accepted answer" states to reason about.
 
 Two courses (rather than one) exist specifically so there's something to
 exercise the multi-course picker with — a "software dev" course support
@@ -44,7 +44,7 @@ G = "\033[92m✓\033[0m"
 AR = "\033[94m→\033[0m"
 
 # ---------------------------------------------------------------------------
-# Course 1 — AI-Assisted Software Development (support board content)
+# Course 1 — Modern Software Development (support board content)
 # ---------------------------------------------------------------------------
 
 SWDEV_CATEGORIES = [
@@ -280,7 +280,7 @@ CHEM_QUESTIONS = [
 
 COURSES = [
     {
-        "name": "AI-Assisted Software Development",
+        "name": "Modern Software Development",
         "semester": "Fall 2026",
         "categories": SWDEV_CATEGORIES,
         "questions": SWDEV_QUESTIONS,
