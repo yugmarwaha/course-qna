@@ -42,6 +42,7 @@ export function GrowingText({ className, value, ...props }: TextareaHTMLAttribut
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
+    if (el.scrollHeight === 0) return; // not visible yet, for example in a dialog that opens
     el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
   }, [value]);
   return <textarea ref={ref} value={value} className={cn('resize-none overflow-hidden', className)} {...props} />;
@@ -89,7 +90,7 @@ export function Segmented<T extends string>({ label, value, onChange, options }:
     >
       <span
         aria-hidden="true"
-        className="absolute inset-y-0.5 left-0.5 rounded bg-raised shadow-sm transition-transform duration-200 ease-out"
+        className="absolute inset-y-0.5 left-0.5 rounded bg-paper shadow-sm transition-transform dark:bg-ink/20 duration-200 ease-out"
         style={{ width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(${index * 100}%)` }}
       />
       {options.map((o) => (

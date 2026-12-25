@@ -108,6 +108,7 @@ class QuestionDetail(BaseModel):
     author: AuthorSummary
     categories: list[CategoryResponse]
     posts: list[PostResponse]
+    ai_answering: bool = False  # an AI answer task runs for this question now
     closed_by: AuthorSummary | None
     closed_at: datetime | None
     created_at: datetime

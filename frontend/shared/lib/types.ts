@@ -61,6 +61,8 @@ export interface QuestionDetail {
   author: AuthorSummary;
   categories: Category[];
   posts: Post[];
+  /** The assistant works on an answer now. */
+  ai_answering: boolean;
   closed_by: AuthorSummary | null;
   closed_at: string | null;
   created_at: string;

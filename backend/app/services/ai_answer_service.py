@@ -19,6 +19,7 @@ from ..models.qa import Question
 from ..models.rag import CourseRagSettings, IngestionProfile
 from . import qa_service
 from .citations import build_citation
+from .qa_service import ANSWERS_IN_FLIGHT
 from .rag_pipeline import run_pipeline
 
 logger = structlog.get_logger()
@@ -27,10 +28,6 @@ MAX_CITATIONS = 3
 # The same cap as the /rag/compare question.
 MAX_QUERY_CHARS = 2000
 
-# Question IDs with an answer task scheduled or running. In-process, so it only
-# works with one uvicorn worker (design doc 4.8). The row lock in
-# qa_service.create_ai_post still allows only one AI post if two tasks run.
-ANSWERS_IN_FLIGHT: set[int] = set()
 # Limits how fast a burst of questions can spend money at OpenAI.
 MAX_ANSWERS_IN_FLIGHT = 4
 

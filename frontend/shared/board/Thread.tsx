@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import type { QuestionDetail } from '../lib/types';
 import { messageOf, plural } from '../lib/utils';
 import Button from '../ui/Button';
@@ -22,12 +22,11 @@ export default function Thread() {
 
 function OpenThread({ id }: { id: string }) {
   const { courseId, isStaff, refresh } = useBoard();
-  const askedAt = (useLocation().state as { askedAt?: number } | null)?.askedAt;
-  const { question, error, load, change, hasAi, waitingForAi, askAi } = useThread(courseId, id, askedAt);
+  const { question, error, load, change, hasAi, waitingForAi, askAi } = useThread(courseId, id);
   const [busy, setBusy] = useState(false);
   const fresh = useFresh(question);
   const waited = useRef(false);
-  waited.current ||= waitingForAi;
+  waited.current ||= Boolean(waitingForAi);
 
   async function act(action: () => Promise<unknown>, fallback: string) {
     setBusy(true);
@@ -129,7 +128,7 @@ function OpenThread({ id }: { id: string }) {
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-5">
           <p className="text-ink-2">
             {waited.current
-              ? 'The assistant has no answer from the course materials. A person needs to reply.'
+              ? 'The assistant found no answer in the course materials. A person needs to reply.'
               : 'The assistant has not answered this question.'}
           </p>
           {isStaff && (

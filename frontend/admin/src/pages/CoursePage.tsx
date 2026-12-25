@@ -86,8 +86,8 @@ function Students({ base }: { base: string }) {
       <CsvUpload<RosterResult>
         path={`${base}/roster`}
         label="Upload roster"
-        about="Use the gradebook CSV from Canvas. Students get access when they sign in. A student who is not in a new file loses access."
-        summary={(r) => `${r.imported} added, ${r.updated} updated, ${r.deactivated} removed.`}
+        about="Use the gradebook CSV from Canvas. Students get access when they sign in. A new file takes missing students off the roster, but a student who has already signed in keeps access until you remove it on their page."
+        summary={(r) => `${r.imported} added, ${r.updated} updated, ${r.deactivated} taken off.`}
         onDone={reload}
       />
       {error && !roster ? (
@@ -105,14 +105,14 @@ function Students({ base }: { base: string }) {
                 <div className={cn('min-w-0', !r.is_active && 'text-ink-3')}>
                   <p className="truncate font-medium">
                     {r.full_name}
-                    {!r.is_active && <span className="ml-2 font-normal">No access</span>}
+                    {!r.is_active && <span className="ml-2 font-normal">Off the roster</span>}
                   </p>
                   <p className="truncate text-sm text-ink-3">
                     {r.netid} · {r.email}
                   </p>
                 </div>
-                <Button look="plain" size="sm" onClick={() => void setActive(r)} aria-label={`${r.is_active ? 'Remove access of' : 'Restore access of'} ${r.full_name}`}>
-                  {r.is_active ? 'Remove access' : 'Restore access'}
+                <Button look="plain" size="sm" onClick={() => void setActive(r)} aria-label={`${r.is_active ? 'Take off the roster' : 'Put back on the roster'}: ${r.full_name}`}>
+                  {r.is_active ? 'Take off' : 'Put back'}
                 </Button>
               </li>
             ))}

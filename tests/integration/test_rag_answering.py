@@ -21,7 +21,6 @@ from .conftest import login_as_netid
 
 # Design doc 4.9: poll every 2 s for up to 180 s; wait 80 s for "no AI post".
 AI_POST_TIMEOUT = 180
-NO_AI_POST_WAIT = 80
 
 
 def _headers(token: str) -> dict:
@@ -67,6 +66,7 @@ class TestRetryAiAnswer:
         )
         assert r.status_code == 200, r.text
         assert all(p["author_role"] != "AI" for p in r.json()["posts"])
+        assert r.json()["ai_answering"] is False
 
     def test_student_gets_403(self, base_url, course_id, student_token, question_id):
         r = _retry(base_url, course_id, question_id, student_token)
@@ -113,24 +113,28 @@ def _ask(base_url, rag_course, category_id, title) -> int:
     return r.json()["id"]
 
 
-def _ai_posts(base_url, rag_course, question_id) -> list[dict]:
+def _thread(base_url, rag_course, question_id) -> dict:
     r = httpx.get(
         f"{base_url}/api/courses/{rag_course['course_id']}/questions/{question_id}",
         headers=_headers(rag_course["staff_token"]),
         timeout=10.0,
     )
     assert r.status_code == 200, r.text
-    return [p for p in r.json()["posts"] if p["author_role"] == "AI"]
+    return r.json()
 
 
-def _wait_for_ai_post(base_url, rag_course, question_id) -> dict:
+def _ai_posts(base_url, rag_course, question_id) -> list[dict]:
+    posts = _thread(base_url, rag_course, question_id)["posts"]
+    return [p for p in posts if p["author_role"] == "AI"]
+
+
+def _wait_until_answered(base_url, rag_course, question_id) -> list[dict]:
+    """Wait until the answer task ends. Return its AI posts: one, or none."""
     deadline = time.time() + AI_POST_TIMEOUT
-    while True:
-        posts = _ai_posts(base_url, rag_course, question_id)
-        if posts:
-            return posts[0]
-        assert time.time() < deadline, f"No AI post after {AI_POST_TIMEOUT}s"
-        time.sleep(2)
+    while _thread(base_url, rag_course, question_id)["ai_answering"]:
+        assert time.time() < deadline, f"Still answering after {AI_POST_TIMEOUT}s"
+        time.sleep(1)
+    return _ai_posts(base_url, rag_course, question_id)
 
 
 @pytest.fixture(scope="module")
@@ -139,8 +143,11 @@ def answered(base_url, rag_course, rag_category_id) -> dict:
     question_id = _ask(
         base_url, rag_course, rag_category_id, "How many slip days do we get?"
     )
-    post = _wait_for_ai_post(base_url, rag_course, question_id)
-    return {"question_id": question_id, "post": post}
+    # The page shows that the assistant works on it, so the state must be visible at once.
+    assert _thread(base_url, rag_course, question_id)["ai_answering"] is True
+    posts = _wait_until_answered(base_url, rag_course, question_id)
+    assert len(posts) == 1
+    return {"question_id": question_id, "post": posts[0]}
 
 
 class TestAutoAnswer:
@@ -166,8 +173,7 @@ class TestAutoAnswer:
         question_id = _ask(
             base_url, rag_course, rag_category_id, "What is the capital of France?"
         )
-        time.sleep(NO_AI_POST_WAIT)
-        assert _ai_posts(base_url, rag_course, question_id) == []
+        assert _wait_until_answered(base_url, rag_course, question_id) == []
 
     def test_staff_accept_ai_answer(self, base_url, rag_course, answered):
         r = httpx.patch(
@@ -214,6 +220,6 @@ class TestAutoAnswer:
         assert {r.status_code for r in responses} <= {202, 409}, [
             r.text for r in responses
         ]
-        _wait_for_ai_post(base_url, rag_course, question_id)
+        _wait_until_answered(base_url, rag_course, question_id)
         time.sleep(10)  # let a second task, if any, finish writing
         assert len(_ai_posts(base_url, rag_course, question_id)) == 1

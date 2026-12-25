@@ -16,6 +16,11 @@ from .rag_defaults import AI_USERNAME
 
 logger = structlog.get_logger()
 
+# Question IDs with an answer task scheduled or running. In-process, so it only
+# works with one uvicorn worker (design doc 4.8). The row lock in create_ai_post
+# still allows only one AI post if two tasks run. ai_answer_service fills it.
+ANSWERS_IN_FLIGHT: set[int] = set()
+
 
 def display_name(user: User) -> str:
     return user.display_name or user.username or user.netid or "Unknown"
@@ -66,6 +71,7 @@ def serialize_question_detail(question: Question) -> dict:
         "author": author_summary(question.author),
         "categories": [link.category for link in question.category_links],
         "posts": [serialize_post(p) for p in question.posts],
+        "ai_answering": question.id in ANSWERS_IN_FLIGHT,
         "closed_by": author_summary(question.closed_by) if question.closed_by else None,
         "closed_at": question.closed_at,
         "created_at": question.created_at,

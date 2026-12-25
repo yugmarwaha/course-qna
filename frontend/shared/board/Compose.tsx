@@ -37,7 +37,7 @@ export default function Compose() {
         category_ids: picked,
       });
       void refresh();
-      navigate(`/questions/${question.id}`, { replace: onPurpose, state: { askedAt: Date.now() } });
+      navigate(`/questions/${question.id}`, { replace: onPurpose });
     } catch (err) {
       setError(messageOf(err, 'The question was not posted. Try again.'));
       setBusy(false);
