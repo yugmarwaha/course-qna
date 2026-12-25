@@ -1,10 +1,8 @@
 # Design: RAG Auto-Responder for QnA
 
-Status: the RAG feature is implemented. The **OpenAI migration** (agreed 2026-12-25) is
-**designed but not implemented**. This document describes the state after the migration. Until the
-migration lands, the code still uses the earlier local services, Ollama (generation) and Infinity
-(embeddings). Section 2.4 lists every file that changes. A rule in section 4 that conflicts with the
-code is new only if section 2.4 names it.
+Status: implemented. On 2026-12-25 the **OpenAI migration** replaced the local services, Ollama
+(generation) and Infinity (embeddings), and was tested with a real key. Section 2.4 is the plan that
+the migration followed. Section 4.10 has the measured results.
 
 This document is the specification for the RAG feature. It must be enough on its own to
 implement the feature. If implementation shows a flaw, update this document first, then the
@@ -213,7 +211,9 @@ No new README is needed for `scripts/` or `tests/`. `eval/README.md` describes t
 The integration tests need the live stack and an OpenAI key, and they cost a little money, so they
 don't run on every pull request.
 
-### 2.4 The OpenAI migration: what changes, in order
+### 2.4 The OpenAI migration: what changed, in order
+
+**Done on 2026-12-25.** The steps stay here as the plan that was followed; section 7 lists the changes.
 
 Each step is one commit or more, and the unit tests pass after each step.
 
@@ -529,7 +529,12 @@ words. A first-200-characters rule was rejected: it covers almost the whole of a
 so "You get 3 slip days. There is no information about extensions." became a refusal. The
 phrases are: `not contain enough information`, `doesn't contain enough
 information`, `not enough information`, `cannot answer`, `can't answer`, `i don't know`,
-`no information`. `/rag/compare` never applies this rule. It always returns the answer.
+`no information`, `can't determine`, `cannot determine`, `can't tell`, `cannot tell`. A first sentence that
+says that the source lacks the answer is a refusal too: a noun such as `context`, `information`, `syllabus`
+or `schedule`, then `doesn't` or `does not`, then a verb about content such as `say`, `include` or `specify`.
+"The syllabus doesn't allow late work" is an answer, because `allow` is not such a verb. On 2026-12-25 the
+rule recognized 54 of 56 real refusals of the two allowed models, and none of 168 real answers. The rule
+depends on the wording of the models, so **check it again when you change `GENERATION_MODELS`**. `/rag/compare` never applies this rule. It always returns the answer.
 
 **Retry.** `POST /api/courses/{course_id}/questions/{question_id}/ai-answer`, staff only
 (`require_course_staff`). It returns 409 if the thread is closed, already has an AI post, already has an answer task running, or 4 answer tasks are already running. Otherwise it schedules `answer_question_task` and returns
@@ -602,15 +607,16 @@ check the model's page before you add one to the list.
 | Call | Request | Limits |
 |---|---|---|
 | `POST /embeddings` | `{"model", "input": [str], "encoding_format": "float"}`. Sort the reply by `index`. | At most 64 texts per request. Total time 60 s per ingestion request, 15 s for one query. |
-| `POST /chat/completions` | `{"model", "messages": [system, user], "reasoning_effort": "none", "max_completion_tokens": 512, "store": false}`. The answer is `choices[0].message.content`, trimmed. | Total time 60 s |
+| `POST /chat/completions` | `{"model", "messages": [system, user], "reasoning_effort": "none", "max_completion_tokens": 512, "temperature": 0, "store": false}`. The answer is `choices[0].message.content`, trimmed. | Total time 60 s |
 | ChromaDB | `get_or_create_collection` (profile creation only), `get_collection`, `get`, `upsert`, `delete`, `query`, `count`, `delete_collection` | `chromadb.HttpClient` is synchronous, so every call runs in the threadpool |
 
 Both OpenAI calls use `httpx.AsyncClient` with the header `Authorization: Bearer {OPENAI_API_KEY}`.
 
 - **`reasoning_effort` must be sent.** Both models default to `medium`. Reasoning tokens count toward
   `max_completion_tokens`, so a missing field could use all 512 tokens and return an empty answer.
-- **No `temperature` and no `seed`.** OpenAI says to omit `temperature` when a model and effort require
-  the default, and it doesn't say so for each model. `seed` is only best effort. See section 6.
+- **`temperature: 0`** makes answers more repeatable. OpenAI says to omit it when a model and effort
+  require the default. Both allowed models accepted it with `reasoning_effort: "none"` on 2026-12-25.
+  Check this before you add a model to the list. We send no `seed`, because it is only best effort.
 - **`store: false`** stops OpenAI from saving the completion for later retrieval.
 - **A model refusal.** If `message.refusal` is not null, `refused` is true and `text` is the refusal. No
   post is created, because the refusal rule in 4.2.4 would not recognize a text such as "I'm sorry, I
@@ -791,7 +797,7 @@ Eval course:
 | Profile | Embedding model | `query_prefix` | Chunking |
 |---|---|---|---|
 | `sliding-window` (baseline) | `text-embedding-3-small` | `""` | All three types: `sliding_window`, 180 / 30 |
-| `type-tailored` | same | `""` | Web: `semantic`, max 180, fallback 120/20 (prose sections with uneven length). Markdown: `sliding_window` 180/30 (sections are already short and well marked). PDF: `sliding_window` 120/20 (slide pages are short and dense). These are starting values. The semantic `similarity_threshold` was 0.6 for the old model. Start at 0.45 for OpenAI. The check is in the runbook (4.10). |
+| `type-tailored` | same | `""` | Web: `semantic`, `similarity_threshold` 0.40, max 40, fallback 40/10. Markdown: `sliding_window` 80/15. PDF: `sliding_window` 40/10. The limits are small on purpose: almost every section of the sample course has fewer than 120 words, and a profile whose limits are larger than the sections makes the same chunks as the baseline (4.10). |
 | `embedding-alt` | `text-embedding-3-large` | `""` | Same as `sliding-window` |
 
 Demo course: one profile, `sliding-window`, with the baseline settings.
@@ -1248,11 +1254,46 @@ threshold 0 also generates an answer, so a calibration costs about as much as 40
 - Second threshold for the threshold axis: a value that changes `matched` for several
   questions, so the comparison shows a real behavioral difference (axis 3).
 
-**Current value: 0.36, not valid for OpenAI yet.** It was measured on 2026-10-22 with the old MiniLM
-model. Scores from different embedding models can't be compared. Keep 0.36 in the code only until the
-first calibration with `text-embedding-3-small`, then replace it and record the result here. Don't
-enable auto-answer in a course with real students before that. A course that already saved its RAG
-settings keeps its saved threshold.
+**Current value: 0.44**, measured on 2026-12-25 with `text-embedding-3-small` and `sliding-window`:
+
+| | Lowest | Highest |
+|---|---|---|
+| 24 in-scope questions | 0.459 | 0.719 |
+| 16 out-of-scope questions | 0.120 | 0.432 |
+
+The ranges don't overlap, but the gap is only 0.027 wide. We take the lower half of the gap, because a
+wrong match costs little (the model says that the context has no answer, and the refusal rule in 4.2.4
+skips the post), but a wrong no-match loses an answer. Checked by hand: for the two lowest in-scope
+questions the best chunk was not the right one, but a lower chunk was, and the answers were correct.
+The highest out-of-scope question is "What is the weather like today?", which is close to the Weather
+Dashboard assignment.
+
+**Second threshold: 0.55**, for the threshold axis.
+
+Calibrate again for another course or another embedding model. Scores from different embedding models
+can't be compared. A course that already saved its RAG settings keeps its saved threshold.
+
+**Harness results (2026-12-25, 28 questions).** Average generation time counts a no-match as 0.
+
+| Run | Change | Retrieval hits | Correct no-match | Generation |
+|---|---|---|---|---|
+| baseline | `sliding-window`, 0.44, `gpt-6-luna` | 25/25 | 2/3 | 0.85 s |
+| type-tailored-chunking | smaller chunks | 25/25 | 2/3 | 0.82 s |
+| larger-embedding-model | `text-embedding-3-large` | 25/25 | 3/3 | 0.79 s |
+| threshold-0.55-conservative | threshold 0.55 | 18/25 | 3/3 | 0.67 s |
+| cite-required-prompt | stricter prompt | 25/25 | 2/3 | 0.87 s |
+| resist-injection-prompt | injection prompt | 25/25 | 2/3 | 0.78 s |
+| larger-generation-model | `gpt-6.1-terra` | 25/25 | 2/3 | 1.37 s |
+
+- We read the 25 baseline answers by hand. All of them agree with the expected answer.
+- The missing no-match is q28, a hard negative. The model says that the context has no answer, and the
+  refusal rule keeps that text off the board.
+- Threshold 0.55 loses 7 questions that 0.44 answers correctly: 6 get no match, and q06 keeps only a
+  chunk that doesn't hold the answer. So 0.44 stays.
+- `gpt-6.1-terra` costs 10 times more and is slower, and it retrieves the same chunks. We compared only
+  the baseline answers with the expected answers, so its answer quality is not judged.
+- The run predates the change of `expected_source` for q12 and q13. The hits above count them by their
+  stored `source_url`.
 
 **`eval/configs.json`.** One baseline (`sliding-window`, the default threshold, the baseline
 guardrail verbatim, `gpt-6-luna`) and one comparison per axis, each changing exactly one
@@ -1267,11 +1308,11 @@ field. Two alternative system prompts. `gpt-6.1-terra` as the other generation m
    `https://gitlab.example.com/acme/qna/-/blob/main` as the base of the original locations. The links
    don't open, but the harness needs only the path in them.
 4. Sync all three resources and the Q&A history into all three profiles.
-5. **Check the semantic chunks.** Compare `chunk_count` of the syllabus in `type-tailored` and in
-   `sliding-window`. More than twice as many means that sentences don't merge: delete the profile,
-   lower the semantic `similarity_threshold` by 0.05, and create it again.
+5. **Check that the profiles differ.** Compare `chunk_count` per resource in `type-tailored` and in
+   `sliding-window`. If every count is equal, the chunks are probably identical and the comparison
+   measures nothing: create the profile again with smaller limits.
 6. Send one `/rag/compare` call to each generation model. This proves that the key, the models and
-   `reasoning_effort: "none"` work. Do the `temperature` check of section 6 now.
+   `reasoning_effort: "none"` work.
 7. Run `python eval/calibrate.py <course_id>`. Choose the default threshold with the rule above. "Correct"
    means that the best chunk really answers the question. The script prints only scores, so check the
    lowest five in-scope questions by hand with a compare call at threshold 0.
@@ -1284,10 +1325,8 @@ field. Two alternative system prompts. `gpt-6.1-terra` as the other generation m
 
 ## 5. Known limitations
 
-- **q12 and q13 can never be retrieval hits.** Their `expected_source` is
-  `"in-app thread (seeded by scripts/seed_demo.py)"`, and no URL contains that text. The best
-  possible hit rate is 23/25. We don't change the harness or fake a `source_url`. The answers are
-  still compared by hand.
+- **q12 and q13 have a weak hit check.** Their source is a seeded thread, whose id depends on the
+  database. So `expected_source` is `/student/questions/`, and any retrieved thread counts as a hit.
 - **One threshold doesn't fit all profiles.** The two embedding models, and different chunk sizes,
   produce different score ranges. The embedding and chunking comparisons use the baseline
   threshold, so they partly measure calibration. Any report of the results must say this.
@@ -1301,8 +1340,8 @@ field. Two alternative system prompts. `gpt-6.1-terra` as the other generation m
   differ. A new embedding model always needs a new profile and a new sync.
 - **Q&A isn't synced automatically.** Newly closed or accepted threads need a staff sync.
 - **Restarts lose background tasks.** See 4.8.
-- **Answers vary between runs.** We send no temperature and no seed, so two harness runs can give
-  different wording. Compare facts, not text.
+- **Answers vary between runs.** Even with `temperature: 0`, two harness runs can give different
+  wording. Compare facts, not text.
 - **The refusal rule is a heuristic.** It can skip a short answer whose first sentence says
   "not enough information" and then answers anyway. The sentence split can also miss an
   abbreviation followed by a capital letter ("Dr. Smith").
@@ -1329,10 +1368,10 @@ field. Two alternative system prompts. `gpt-6.1-terra` as the other generation m
 
 ## 6. Open items
 
-- **The threshold for `text-embedding-3-small`.** Needs the key (4.10).
-- **`temperature: 0`.** With the key, send one call with `temperature: 0` to each generation model. If
-  both accept it together with `reasoning_effort: "none"`, add it to the request, because it makes
-  answers more repeatable. If one rejects it, keep the request as it is.
+- **The student page doesn't refresh.** An AI answer arrives a few seconds after the question, but the
+  student sees it only after a reload. Only the staff app polls, after "Retry AI answer".
+- **`asyncmy` is pinned below 0.3.** Version 0.3 refuses a MySQL 8 password login without TLS. Remove
+  the pin when the MySQL connection uses TLS.
 - **GitHub repositories.** Cloning works only from `GITLAB_HOST`. The way around it is a zip upload. Its
   citations then link to the file, without a line range. GitHub support needs its own token setting,
   URL check and link rules, and is not part of the migration.
@@ -1402,7 +1441,7 @@ and low). This revision fixed them as follows:
 - Uploaded web pages also get Text Fragment anchors, on their original location URL (4.1.4). Before, only pages from a URL had them, so uploaded pages got no precise citation. If the original location page differs from the upload, the browser finds no match and opens the page at the top, as the plain link did.
 - The seeded eval course is now named "Modern Software Development" (section 4.10). Its threads are unchanged, so the ground truth still applies.
 
-**OpenAI migration (2026-12-25), designed, not implemented yet.** The owner decided to run no local AI
+**OpenAI migration (2026-12-25).** The owner decided to run no local AI
 model:
 
 - OpenAI replaces Ollama and Infinity (4.3). ChromaDB stays. The pooling check (old 4.3.4) goes away,
@@ -1413,7 +1452,7 @@ model:
   `generation-models` endpoint (4.6.2), and the order of the work (2.4).
 - The invented course grew from about 7 KB to about 40 KB, the ground truth from 14 to 28 questions, and
   the calibration set from 22 to 40 (4.10).
-- The eval course will be named "Web Application Development", which is the name in its syllabus. This
+- The eval course is named "Web Application Development", which is the name in its syllabus. This
   replaces the rename above.
 - The entries above this one describe the old local models and stay as history. Their step numbers belong
   to the first implementation, not to section 2.4.
@@ -1431,3 +1470,20 @@ migration plan and the older text. The main changes:
 - **Tests (4.9):** two fixtures, so the tests that need no OpenAI run without a key.
 - **Seed script and evaluation (4.10):** exact seed behavior and a runbook.
 - **Older text:** fragment anchors for uploads (4.6.4), unsafe zip entries and NAT64 (4.6.3).
+
+**Changes made while implementing the OpenAI migration (2026-12-25):**
+
+- `temperature: 0` is sent, because both generation models accept it (4.3.2).
+- The default threshold is 0.44 and the second one is 0.55 (4.10).
+- `type-tailored` got much smaller limits. With the first values it made exactly the same 134 chunks as
+  `sliding-window`, so the chunking comparison measured nothing. The runbook check now looks for that
+  (4.4.3, 4.10).
+- `asyncmy` is pinned below 0.3, because a fresh image could not log in to MySQL (section 6).
+- The integration tests that sync Q&A history also need the `rag_course` fixture, so they skip without a
+  key (4.9).
+- The refusal rule also recognizes "the provided information doesn't say …" (4.2.4). The old phrases
+  recognized 1 of 56 refusals of the new models, so the AI would have posted them.
+- `expected_source` of q12 and q13 is now a real URL part (section 5).
+- Every write endpoint commits before its response is sent. Before, 8 admin and category endpoints
+  committed after it, so a client that acted at once could miss its own change. The integration tests
+  found this.
