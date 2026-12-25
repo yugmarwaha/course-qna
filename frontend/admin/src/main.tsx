@@ -1,10 +1,14 @@
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-import './index.css';
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import '@fontsource-variable/mona-sans/wdth.css';
+import '@shared/styles.css';
+import { watchSystemTheme } from '@shared/lib/theme';
 import App from './App';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
+watchSystemTheme();
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
     <App />
-  </StrictMode>
+  </React.StrictMode>
 );
