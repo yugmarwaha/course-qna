@@ -1,126 +1,87 @@
 # QnA
 
-A course question-and-answer board with an AI auto-responder. Students post questions, course
-staff and other students answer them, and every question is the root of a discussion thread
-that stays open until staff close it. When a new question matches the course's own material
-(syllabus, schedule, repositories, earlier threads), a RAG pipeline posts a labeled AI
-answer with citations that link back to the exact source.
+A question board for courses. Students ask. An assistant answers from the course's own material and shows
+its sources. Staff verify the answers.
 
-## Features
+![A student reads an answer from the course assistant](docs/ui/student-thread.png)
 
-- **Three apps** behind one Nginx: student (ask, browse, search), staff (answer, verify,
-  categories, close/reopen, RAG settings) and admin (courses, rosters, users).
-- **Course-scoped access**: per-course `STUDENT` and `STAFF` roles, roster import from a Canvas
-  gradebook CSV, and staff import from CSV.
-- **AI auto-answers (RAG)**: ingestion of web pages (by URL or upload), GitLab repositories (by
-  shallow clone or zip upload) and closed or accepted Q&A threads. Answers come only above a
-  similarity threshold and carry citations to a line range, PDF page or Text Fragment highlight.
-  OpenAI computes the embeddings and writes the answers. ChromaDB stores the vectors locally.
-- **Ingestion profiles**: named chunking and embedding configurations that coexist as separate
-  ChromaDB collections, so configurations can be compared side by side.
-- **Evaluation kit**: a staff dry-run endpoint (`/rag/compare`) and a one-factor-at-a-time
-  harness that compares chunking, embedding model, threshold, system prompt and generation model.
-- **Light and dark themes** built on semantic color tokens.
+## What it does
 
-## Stack
+**Students** see questions that were already asked while they type a new one. New answers appear without a reload.
 
-React, TypeScript, Vite and Tailwind on the frontend. FastAPI, Pydantic, async SQLAlchemy and
-Alembic on the backend, with MySQL and Redis. The OpenAI API and ChromaDB for RAG. Everything
-except OpenAI runs in Docker Compose.
+![The composer shows a question that was already asked](docs/ui/student-ask.png)
 
-## Setup
+**Staff** see what still needs an answer, and verify, reply or close.
 
-Prerequisites: Docker, Node.js 20+, Python 3.10+.
+![Staff review a thread in the dark theme](docs/ui/staff-review-dark.png)
 
-1. Copy the environment file and set the admin account:
-   ```bash
-   cp .env.template .env
-   ```
-2. Create the Python virtual environment (used for scripts and tests):
-   ```bash
-   bash scripts/setup_venv.sh
-   source .venv/bin/activate
-   ```
-3. (Optional) Generate JWT signing keys and paste them into `.env`. Without them the backend
-   uses an in-memory key pair and logins do not survive a restart.
-   ```bash
-   python backend/scripts/generate_keys.py
-   ```
-4. Install the frontend dependencies:
-   ```bash
-   npm install
-   npm run install:all
-   ```
-5. Start the stack and run the migrations:
-   ```bash
-   docker compose up
-   docker compose run --rm backend alembic upgrade head
-   ```
-6. (Optional, for AI answers) Create a key at <https://platform.openai.com/api-keys> and set a
-   monthly spend limit for its project. Put the key into `.env` as `OPENAI_API_KEY`, then load it:
-   ```bash
-   docker compose up -d
-   ```
-   A `restart` does not read `.env` again. Without a key the board works, but the AI does not answer.
-7. (Optional) Seed two demo courses:
-   ```bash
-   python scripts/seed_demo.py
-   ```
+**The assistant** reads only the resources that staff add: web pages, repositories and verified answers.
+If they do not contain the answer, it stays silent and the question waits for a person.
 
-| Service | URL |
+![Assistant settings](docs/ui/staff-assistant.png)
+
+**Admins** create courses, and import students and staff from CSV files.
+
+![The roster of a course](docs/ui/admin-roster.png)
+
+Everything also works on a phone.
+
+<p>
+  <img src="docs/ui/phone-board.png" width="270" alt="The board on a phone" />
+  <img src="docs/ui/phone-thread.png" width="270" alt="A thread on a phone" />
+</p>
+
+## Run it
+
+You need Docker, Node.js 20+ and Python 3.10+.
+
+```bash
+cp .env.template .env                                   # then set the passwords in it
+npm install && npm run install:all && npm run build     # the three apps
+docker compose up -d
+docker compose run --rm backend alembic upgrade head
+```
+
+| | |
 |---|---|
-| Student app | http://localhost:8080/student/ |
-| Staff app | http://localhost:8080/staff/ |
-| Admin app | http://localhost:8080/admin/ |
-| API | http://localhost:8000 (docs at `/api/docs`) |
+| Student | http://localhost:8080/student/ |
+| Staff | http://localhost:8080/staff/ |
+| Admin | http://localhost:8080/admin/ (`ADMIN_USERNAME` and `ADMIN_PASSWORD` from `.env`) |
+| API docs | http://localhost:8000/api/docs |
 
-## Development
-
-```bash
-docker compose up        # backend, databases and vector store
-npm run dev              # all three Vite dev servers (ports 5173, 5174, 5175)
-npm run dev:student      # or one app at a time
-```
-
-Database migrations:
+For two demo courses:
 
 ```bash
-docker compose exec backend alembic revision --autogenerate -m "describe change"
-docker compose exec backend alembic upgrade head
+bash scripts/setup_venv.sh && source .venv/bin/activate
+python scripts/seed_demo.py
 ```
 
-Tests and checks:
+Without JWT keys in `.env`, a backend restart signs everybody out. `python backend/scripts/generate_keys.py`
+makes a pair.
+
+### Turn on the assistant
+
+1. Create a key at <https://platform.openai.com/api-keys>, and set a monthly spend limit.
+2. Set `OPENAI_API_KEY` in `.env`, then run `docker compose up -d`. A `restart` does not read `.env` again.
+3. In the staff app, create a profile in **Assistant**. Add a resource in **Resources** and sync it.
+4. In **Assistant**, choose the profile and turn the assistant on.
+
+The synced material and the questions go to OpenAI. Everything else stays on your machine.
+
+## Develop
 
 ```bash
-cd tests/unit && pytest                     # unit tests, no stack needed
-python -m pytest tests/integration/ -q      # integration tests, against the running stack
-                                            # (with a key they call OpenAI: a few cents)
-ruff check backend/ scripts/ eval/
-npm run build                               # type checks and builds the three apps
+npm run dev                                 # the apps on ports 5173, 5174 and 5175
+cd tests/unit && pytest                     # needs no stack
+python -m pytest tests/integration/ -q      # needs the stack; with a key it costs a few cents
 ```
 
-**Privacy:** the course content you sync and the questions that students ask are sent to OpenAI. The
-allowed models are listed in `backend/app/services/rag_defaults.py`.
+| Folder | Content |
+|---|---|
+| `backend/` | FastAPI, SQLAlchemy, MySQL, Redis, ChromaDB |
+| `frontend/` | Three React apps, and the interface that they share in `frontend/shared/` |
+| `eval/` | Measures chunking, models and thresholds |
+| `docs/` | [Assistant design](docs/design-rag.md) and [interface design](docs/plans/ui-redesign.md) |
+| `tests/`, `scripts/`, `nginx/` | Tests, setup and seed scripts, reverse proxy |
 
-To ingest content, open the staff app's **Resources** page, add a page, repository or upload,
-and click **Sync**. Turn on auto-answers on the **RAG settings** page. For private GitLab
-repositories, set `GITLAB_HOST` and a read-only `GITLAB_TOKEN` in `.env`.
-
-## Layout
-
-```
-backend/            FastAPI app (models, schemas, routers, services, migrations)
-frontend/           student, staff and admin React apps
-eval/               RAG evaluation kit (synthetic corpus, ground truth, harness)
-scripts/            venv setup, demo seed, eval zip builder
-tests/              unit and integration test suites
-docs/               RAG design document and UI screenshots
-nginx/              reverse-proxy config and image
-mysql-init/         SQL run by MySQL on first startup
-sample_rosters/     example roster and staff CSV files
-docker-compose.yml  development stack
-docker-compose.prod.yml  single-VM production stack
-```
-
-Each source directory has its own `README.md` with details. The RAG design is in
-[`docs/design-rag.md`](docs/design-rag.md).
+`docker-compose.prod.yml` runs everything on one server.
