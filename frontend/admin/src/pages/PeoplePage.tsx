@@ -80,8 +80,8 @@ export default function PeoplePage() {
         <Field label="Name">
           <Input {...field('display_name')} autoComplete="off" autoFocus required />
         </Field>
-        <Field label="Username">
-          <Input {...field('username')} autoComplete="off" autoCapitalize="none" required />
+        <Field label="Username" hint="Letters, digits, hyphens and underscores">
+          <Input {...field('username')} pattern="[a-zA-Z0-9_\-]+" autoComplete="off" autoCapitalize="none" required />
         </Field>
         <Field label="Email (optional)">
           <Input {...field('email')} type="email" autoComplete="off" />
