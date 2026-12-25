@@ -488,6 +488,11 @@ set `author_role`.
 - Student and staff `QuestionDetailPage`: a post with `author_role === 'AI'` shows an
   "AI-generated" badge next to the author name and a "Sources" list below the body. Each citation
   is a link (`target="_blank"`, `rel="noopener noreferrer"`) with its label as the text.
+- The answer appears without a reload for the student who asked. `AskQuestionPage` opens the thread with
+  the navigation state `justAsked`. `QuestionDetailPage` then loads the thread every 2 s for up to 90 s
+  (the slowest task takes 75 s, see 4.3.2). It stops when an AI post appears or the thread closes. It
+  shows no "please wait" text, because the page can't know if the AI will answer. A reply that lacks a post
+  already on the page is out of date and is ignored. Other readers still need a reload.
 - Acceptance: `PATCH …/posts/{p}/accept` and `set_post_accepted` don't change. They don't check
   the author, and the AI post is an `ANSWER`, so staff accept it like any other answer. The post
   is visible as soon as it is created. There is no pre-approval step.
@@ -1368,8 +1373,6 @@ field. Two alternative system prompts. `gpt-6.1-terra` as the other generation m
 
 ## 6. Open items
 
-- **The student page doesn't refresh.** An AI answer arrives a few seconds after the question, but the
-  student sees it only after a reload. Only the staff app polls, after "Retry AI answer".
 - **`asyncmy` is pinned below 0.3.** Version 0.3 refuses a MySQL 8 password login without TLS. Remove
   the pin when the MySQL connection uses TLS.
 - **GitHub repositories.** Cloning works only from `GITLAB_HOST`. The way around it is a zip upload. Its
@@ -1487,3 +1490,4 @@ migration plan and the older text. The main changes:
 - Every write endpoint commits before its response is sent. Before, 8 admin and category endpoints
   committed after it, so a client that acted at once could miss its own change. The integration tests
   found this.
+- The student page loads a new thread again until the AI answer appears (4.2.3).
