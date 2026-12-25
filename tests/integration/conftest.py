@@ -12,8 +12,7 @@ Test isolation
 --------------
 Every test gets a freshly-created course (via the `course_id` fixture), so
 category-name collisions and question lists don't leak between tests.
-Courses have no DELETE endpoint, so they're left as inert records — same
-convention as the rest of this course's projects.
+Courses have no DELETE endpoint, so they're left as inert records.
 """
 from __future__ import annotations
 

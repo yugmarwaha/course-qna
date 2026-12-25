@@ -5,7 +5,7 @@ DEFAULT_SIMILARITY_THRESHOLD = 0.36
 
 DEFAULT_GENERATION_MODEL = "qwen2.5:1.5b"
 
-# T5's required guardrail, verbatim.
+# The baseline system prompt (design doc 4.5.3).
 BASELINE_GUARDRAIL = (
     "Only use the information provided in the tagged context to answer questions. "
     "If the context does not contain enough information to answer, say so rather "
