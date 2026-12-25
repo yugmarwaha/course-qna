@@ -1,6 +1,7 @@
 """
 Integration tests for the RAG ingestion endpoints (design doc 4.6 and 4.9), run
-against the live Docker stack. They need MiniLM loaded in Infinity.
+against the live Docker stack. Tests that sync call the real OpenAI API; they skip
+when the backend has no key.
 
 No test fetches a URL from the network: content comes from uploads built here.
 """
@@ -15,11 +16,12 @@ import httpx
 import pytest
 
 from .conftest import (
+    RAG_EMBEDDING_MODEL,
+    RAG_GENERATION_MODEL,
     RAG_PROFILE_CHUNKING,
     wait_for_ingestion,
 )
 
-MINILM = "sentence-transformers/all-MiniLM-L6-v2"
 LOCATION = "https://example.edu/course"
 
 
@@ -34,7 +36,7 @@ def _rag(base_url: str, course_id: int) -> str:
 def _profile(base_url, course_id, token, name=None, **overrides) -> httpx.Response:
     body = {
         "name": name or f"p-{uuid.uuid4().hex[:8]}",
-        "embedding_model": MINILM,
+        "embedding_model": RAG_EMBEDDING_MODEL,
         "query_prefix": "",
         "chunking": RAG_PROFILE_CHUNKING,
     }
@@ -112,7 +114,7 @@ def _compare(base_url, course_id, token, profile_name, question) -> dict:
             "ingestion_profile": profile_name,
             "similarity_threshold": 0.0,
             "system_prompt": "Only use the information provided in the tagged context.",
-            "generation_model": "qwen2.5:1.5b",
+            "generation_model": RAG_GENERATION_MODEL,
         },
         headers=_h(token),
         timeout=200.0,
@@ -127,6 +129,7 @@ def _compare(base_url, course_id, token, profile_name, question) -> dict:
 
 _ENDPOINTS = [
     ("GET", "/embedding-models", None),
+    ("GET", "/generation-models", None),
     ("GET", "/profiles", None),
     ("POST", "/profiles", {"name": "xx-denied"}),
     ("DELETE", "/profiles/1", None),
@@ -143,45 +146,45 @@ _IDS = [f"{m} {p}" for m, p, _ in _ENDPOINTS]
 
 class TestAccess:
     @pytest.mark.parametrize(("method", "path", "body"), _ENDPOINTS, ids=_IDS)
-    def test_student_gets_403(self, base_url, rag_course, method, path, body):
+    def test_student_gets_403(self, base_url, rag_base, method, path, body):
         r = httpx.request(
             method,
-            _rag(base_url, rag_course["course_id"]) + path,
+            _rag(base_url, rag_base["course_id"]) + path,
             json=body,
-            headers=_h(rag_course["student_token"]),
+            headers=_h(rag_base["student_token"]),
             timeout=10.0,
         )
         assert r.status_code == 403, r.text
 
     @pytest.mark.parametrize(("method", "path", "body"), _ENDPOINTS, ids=_IDS)
-    def test_outsider_gets_404(self, base_url, rag_course, method, path, body):
+    def test_outsider_gets_404(self, base_url, rag_base, method, path, body):
         r = httpx.request(
             method,
-            _rag(base_url, rag_course["course_id"]) + path,
+            _rag(base_url, rag_base["course_id"]) + path,
             json=body,
-            headers=_h(rag_course["outsider_token"]),
+            headers=_h(rag_base["outsider_token"]),
             timeout=10.0,
         )
         assert r.status_code == 404, r.text
 
     def test_staff_of_another_course_cannot_use_a_resource_or_profile_id(
-        self, base_url, rag_course
+        self, base_url, rag_base
     ):
-        # The outsider is staff of another course. The IDs belong to rag_course,
+        # The outsider is staff of another course. The IDs belong to rag_base,
         # so the lookup that includes the course in the path gets 404.
-        other = rag_course["outsider_token"]
+        other = rag_base["outsider_token"]
         r = httpx.get(f"{base_url}/api/courses/mine", headers=_h(other))
         other_course = r.json()[0]["id"]
-        r = _sync(base_url, other_course, other, rag_course["resource_id"], [1])
+        r = _sync(base_url, other_course, other, rag_base["resource_id"], [1])
         assert r.status_code == 404, r.text
         r = httpx.delete(
-            f"{_rag(base_url, other_course)}/profiles/{rag_course['profile_id']}",
+            f"{_rag(base_url, other_course)}/profiles/{rag_base['profile_id']}",
             headers=_h(other),
         )
         assert r.status_code == 404, r.text
 
-    def test_unauthenticated_gets_401(self, base_url, rag_course):
-        r = httpx.get(f"{_rag(base_url, rag_course['course_id'])}/profiles")
+    def test_unauthenticated_gets_401(self, base_url, rag_base):
+        r = httpx.get(f"{_rag(base_url, rag_base['course_id'])}/profiles")
         assert r.status_code in (401, 403), r.text
 
 
@@ -191,16 +194,16 @@ class TestAccess:
 
 
 class TestProfiles:
-    def test_create_and_list(self, base_url, rag_course):
-        cid, tok = rag_course["course_id"], rag_course["staff_token"]
+    def test_create_and_list(self, base_url, rag_base):
+        cid, tok = rag_base["course_id"], rag_base["staff_token"]
         created = _new_profile(base_url, cid, tok)
-        assert created["embedding_model"] == MINILM
+        assert created["embedding_model"] == RAG_EMBEDDING_MODEL
         listed = httpx.get(f"{_rag(base_url, cid)}/profiles", headers=_h(tok)).json()
         assert created["id"] in [p["id"] for p in listed]
 
-    def test_duplicate_name_gets_409(self, base_url, rag_course):
-        cid, tok = rag_course["course_id"], rag_course["staff_token"]
-        r = _profile(base_url, cid, tok, name=rag_course["profile_name"])
+    def test_duplicate_name_gets_409(self, base_url, rag_base):
+        cid, tok = rag_base["course_id"], rag_base["staff_token"]
+        r = _profile(base_url, cid, tok, name=rag_base["profile_name"])
         assert r.status_code == 409, r.text
 
     @pytest.mark.parametrize(
@@ -240,14 +243,14 @@ class TestProfiles:
             "unknown-key",
         ],
     )
-    def test_invalid_profile_gets_422(self, base_url, rag_course, overrides):
+    def test_invalid_profile_gets_422(self, base_url, rag_base, overrides):
         r = _profile(
-            base_url, rag_course["course_id"], rag_course["staff_token"], **overrides
+            base_url, rag_base["course_id"], rag_base["staff_token"], **overrides
         )
         assert r.status_code == 422, r.text
 
-    def test_delete_profile(self, base_url, rag_course):
-        cid, tok = rag_course["course_id"], rag_course["staff_token"]
+    def test_delete_profile(self, base_url, rag_base):
+        cid, tok = rag_base["course_id"], rag_base["staff_token"]
         profile = _new_profile(base_url, cid, tok)
         r = httpx.delete(
             f"{_rag(base_url, cid)}/profiles/{profile['id']}",
@@ -279,14 +282,21 @@ class TestProfiles:
         assert r.status_code == 409, r.text
         wait_for_ingestion(base_url, cid, tok, resource["id"], [profile["id"]])
 
-    def test_embedding_models_lists_minilm(self, base_url, rag_course):
+    @pytest.mark.parametrize(
+        ("path", "model"),
+        [
+            ("embedding-models", RAG_EMBEDDING_MODEL),
+            ("generation-models", RAG_GENERATION_MODEL),
+        ],
+    )
+    def test_model_lists_start_with_the_default(self, base_url, rag_base, path, model):
         r = httpx.get(
-            f"{_rag(base_url, rag_course['course_id'])}/embedding-models",
-            headers=_h(rag_course["staff_token"]),
+            f"{_rag(base_url, rag_base['course_id'])}/{path}",
+            headers=_h(rag_base["staff_token"]),
             timeout=15.0,
         )
         assert r.status_code == 200, r.text
-        assert MINILM in r.json()["models"]
+        assert r.json()["models"][0] == model
 
 
 # ---------------------------------------------------------------------------
@@ -307,48 +317,48 @@ class TestResourceCreate:
             "not a url",
         ],
     )
-    def test_unsafe_or_non_http_url_gets_422(self, base_url, rag_course, url):
+    def test_unsafe_or_non_http_url_gets_422(self, base_url, rag_base, url):
         r = httpx.post(
-            f"{_rag(base_url, rag_course['course_id'])}/resources",
+            f"{_rag(base_url, rag_base['course_id'])}/resources",
             json={"resource_type": "SYLLABUS", "url": url, "display_name": "x"},
-            headers=_h(rag_course["staff_token"]),
+            headers=_h(rag_base["staff_token"]),
             timeout=15.0,
         )
         assert r.status_code == 422, r.text
 
-    def test_other_host_repository_gets_422(self, base_url, rag_course):
+    def test_other_host_repository_gets_422(self, base_url, rag_base):
         r = httpx.post(
-            f"{_rag(base_url, rag_course['course_id'])}/resources",
+            f"{_rag(base_url, rag_base['course_id'])}/resources",
             json={
                 "resource_type": "REPOSITORY",
                 "url": "https://github.com/a/b",
                 "display_name": "x",
             },
-            headers=_h(rag_course["staff_token"]),
+            headers=_h(rag_base["staff_token"]),
             timeout=15.0,
         )
         assert r.status_code == 422, r.text
 
-    def test_historical_qa_type_is_rejected(self, base_url, rag_course):
+    def test_historical_qa_type_is_rejected(self, base_url, rag_base):
         r = httpx.post(
-            f"{_rag(base_url, rag_course['course_id'])}/resources",
+            f"{_rag(base_url, rag_base['course_id'])}/resources",
             json={
                 "resource_type": "HISTORICAL_QA",
                 "url": "https://example.com/x",
                 "display_name": "x",
             },
-            headers=_h(rag_course["staff_token"]),
+            headers=_h(rag_base["staff_token"]),
             timeout=15.0,
         )
         assert r.status_code == 422, r.text
 
 
 class TestUpload:
-    def test_missing_original_location_gets_422(self, base_url, rag_course):
+    def test_missing_original_location_gets_422(self, base_url, rag_base):
         r = _upload(
             base_url,
-            rag_course["course_id"],
-            rag_course["staff_token"],
+            rag_base["course_id"],
+            rag_base["staff_token"],
             filename="s.html",
             data=_html("x"),
             location=None,
@@ -358,11 +368,11 @@ class TestUpload:
     @pytest.mark.parametrize(
         "location", ["javascript:alert(1)", "ftp://x/y", "no scheme"]
     )
-    def test_non_http_original_location_gets_422(self, base_url, rag_course, location):
+    def test_non_http_original_location_gets_422(self, base_url, rag_base, location):
         r = _upload(
             base_url,
-            rag_course["course_id"],
-            rag_course["staff_token"],
+            rag_base["course_id"],
+            rag_base["staff_token"],
             filename="s.html",
             data=_html("x"),
             location=location,
@@ -374,21 +384,21 @@ class TestUpload:
         [("SYLLABUS", "s.pdf"), ("SYLLABUS", "s.zip"), ("REPOSITORY", "r.html")],
     )
     def test_wrong_file_type_gets_422(
-        self, base_url, rag_course, resource_type, filename
+        self, base_url, rag_base, resource_type, filename
     ):
         r = _upload(
             base_url,
-            rag_course["course_id"],
-            rag_course["staff_token"],
+            rag_base["course_id"],
+            rag_base["staff_token"],
             filename=filename,
             data=b"data",
             resource_type=resource_type,
         )
         assert r.status_code == 422, r.text
 
-    def test_upload_response_shape(self, base_url, rag_course):
+    def test_upload_response_shape(self, base_url, rag_base):
         resource = _new_html_resource(
-            base_url, rag_course["course_id"], rag_course["staff_token"]
+            base_url, rag_base["course_id"], rag_base["staff_token"]
         )
         assert resource["origin"] == "UPLOAD"
         assert resource["original_location"] == LOCATION
@@ -493,9 +503,9 @@ class TestSync:
         assert r.status_code == 409, r.text
         wait_for_ingestion(base_url, cid, tok, rid, [pid])
 
-    def test_sync_validation(self, base_url, rag_course):
-        cid, tok = rag_course["course_id"], rag_course["staff_token"]
-        rid, pid = rag_course["resource_id"], rag_course["profile_id"]
+    def test_sync_validation(self, base_url, rag_base):
+        cid, tok = rag_base["course_id"], rag_base["staff_token"]
+        rid, pid = rag_base["resource_id"], rag_base["profile_id"]
         assert _sync(base_url, cid, tok, rid, []).status_code == 422
         assert _sync(base_url, cid, tok, rid, [pid, pid]).status_code == 422
         assert _sync(base_url, cid, tok, rid, [999999999]).status_code == 404
@@ -608,7 +618,7 @@ class TestSync:
                 "ingestion_profile": profile["name"],
                 "similarity_threshold": 0.0,
                 "system_prompt": "Only use the information provided in the tagged context.",
-                "generation_model": "qwen2.5:1.5b",
+                "generation_model": RAG_GENERATION_MODEL,
             },
             headers=_h(tok),
             timeout=30.0,
@@ -637,6 +647,7 @@ class TestQaHistory:
         assert r.status_code == 201, r.text
         return r.json()["id"]
 
+    @pytest.mark.usefixtures("rag_course")  # skips without a key
     def test_accepted_thread_is_ingested_and_open_thread_is_skipped(
         self, base_url, course_id, student_token, staff_token, category_id
     ):
@@ -685,6 +696,7 @@ class TestQaHistory:
         assert rows[profile["id"]]["status"] == "SUCCEEDED", rows[profile["id"]]
         assert rows[profile["id"]]["chunk_count"] == 1
 
+    @pytest.mark.usefixtures("rag_course")  # skips without a key
     def test_course_with_no_qualifying_thread_ends_with_zero_chunks(
         self, base_url, course_id, student_token, staff_token, category_id
     ):
@@ -719,7 +731,7 @@ def _settings_body(**overrides) -> dict:
         "active_profile_id": None,
         "similarity_threshold": 0.5,
         "system_prompt": "Only use the information provided in the tagged context.",
-        "generation_model": "qwen2.5:1.5b",
+        "generation_model": RAG_GENERATION_MODEL,
     }
     body.update(overrides)
     return body
@@ -782,13 +794,11 @@ class TestSettings:
         assert r.status_code == 422, r.text
 
     def test_profile_from_another_course_gets_422(
-        self, base_url, admin_token, course_id, staff_token, rag_course
+        self, base_url, admin_token, course_id, staff_token, rag_base
     ):
         r = httpx.put(
             f"{_rag(base_url, course_id)}/settings",
-            json=_settings_body(
-                enabled=True, active_profile_id=rag_course["profile_id"]
-            ),
+            json=_settings_body(enabled=True, active_profile_id=rag_base["profile_id"]),
             headers=_h(staff_token),
             timeout=30.0,
         )

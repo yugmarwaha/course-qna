@@ -206,9 +206,9 @@ def category_id(base_url: str, course_id: int, staff_token: str) -> int:
 
 
 # ---------------------------------------------------------------------------
-# RAG fixture (design doc 4.9): one course with RAG fully set up, built once
-# per session. It needs the live stack with qwen2.5:1.5b pulled and MiniLM
-# loaded in Infinity.
+# RAG fixtures (design doc 4.9), each built once per session. `rag_base` needs no
+# OpenAI key. `rag_course` calls the real OpenAI API and skips when the backend
+# has no key.
 # ---------------------------------------------------------------------------
 
 RAG_SYLLABUS_HTML = """<html><body>
@@ -226,37 +226,8 @@ RAG_PROFILE_CHUNKING = {
     "pdf": {"method": "sliding_window", "chunk_size": 180, "chunk_overlap": 30},
 }
 
-
-RAG_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-
-
-def wait_for_embedding_model(
-    base_url: str,
-    course_id: int,
-    token: str,
-    model: str = RAG_EMBEDDING_MODEL,
-    timeout: int = 600,
-) -> None:
-    """Poll until Infinity serves `model`. The backend's /api/health doesn't wait
-    for Infinity, which can take many minutes to load its models (much longer
-    on Apple Silicon, where the amd64 image runs under emulation)."""
-    deadline = time.time() + timeout
-    while True:
-        try:
-            r = httpx.get(
-                f"{base_url}/api/courses/{course_id}/rag/embedding-models",
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=15.0,
-            )
-            if r.status_code == 200 and model in r.json()["models"]:
-                return
-        except httpx.HTTPError:
-            pass
-        assert time.time() < deadline, (
-            f"Infinity did not serve {model} within {timeout}s. "
-            "Check `docker compose logs infinity`."
-        )
-        time.sleep(5)
+RAG_EMBEDDING_MODEL = "text-embedding-3-small"
+RAG_GENERATION_MODEL = "gpt-6-luna"
 
 
 def wait_for_ingestion(
@@ -288,10 +259,9 @@ def wait_for_ingestion(
 
 
 @pytest.fixture(scope="session")
-def rag_course(docker_stack, base_url: str, admin_token: str) -> dict:
+def rag_base(docker_stack, base_url: str, admin_token: str) -> dict:
     """A fresh course with a staff user, a student, an outsider (staff of another
-    course), a `sliding-window` profile and one uploaded syllabus synced into it.
-    RAG is enabled with qwen2.5:1.5b."""
+    course), a `sliding-window` profile and one uploaded syllabus, not synced."""
     tag = uuid.uuid4().hex[:8]
     admin = admin_headers(admin_token)
 
@@ -311,9 +281,6 @@ def rag_course(docker_stack, base_url: str, admin_token: str) -> dict:
     outsider = login_as_netid(base_url, admin_token, make_course("Other Course"), "STAFF")
     headers = {"Authorization": f"Bearer {staff}"}
     rag = f"{base_url}/api/courses/{cid}/rag"
-
-    # Creating the profile gets 422 while Infinity doesn't serve the model yet.
-    wait_for_embedding_model(base_url, cid, staff)
 
     r = httpx.post(
         f"{rag}/profiles",
@@ -343,30 +310,6 @@ def rag_course(docker_stack, base_url: str, admin_token: str) -> dict:
     assert r.status_code == 201, f"Upload failed: {r.text}"
     resource_id = r.json()["id"]
 
-    r = httpx.post(
-        f"{rag}/resources/{resource_id}/sync",
-        json={"profile_ids": [profile_id]},
-        headers=headers,
-        timeout=10.0,
-    )
-    assert r.status_code == 202, r.text
-    rows = wait_for_ingestion(base_url, cid, staff, resource_id, [profile_id])
-    assert rows[profile_id]["status"] == "SUCCEEDED", rows[profile_id]
-
-    r = httpx.put(
-        f"{rag}/settings",
-        json={
-            "enabled": True,
-            "active_profile_id": profile_id,
-            "similarity_threshold": 0.5,
-            "system_prompt": "Only use the information provided in the tagged context.",
-            "generation_model": "qwen2.5:1.5b",
-        },
-        headers=headers,
-        timeout=30.0,
-    )
-    assert r.status_code == 200, f"Enable RAG failed: {r.text}"
-
     return {
         "course_id": cid,
         "staff_token": staff,
@@ -376,3 +319,40 @@ def rag_course(docker_stack, base_url: str, admin_token: str) -> dict:
         "profile_name": "sliding-window",
         "resource_id": resource_id,
     }
+
+
+@pytest.fixture(scope="session")
+def rag_course(base_url: str, rag_base: dict) -> dict:
+    """`rag_base` with the syllabus synced and RAG enabled."""
+    cid, staff = rag_base["course_id"], rag_base["staff_token"]
+    profile_id, resource_id = rag_base["profile_id"], rag_base["resource_id"]
+    headers = {"Authorization": f"Bearer {staff}"}
+    rag = f"{base_url}/api/courses/{cid}/rag"
+
+    r = httpx.post(
+        f"{rag}/resources/{resource_id}/sync",
+        json={"profile_ids": [profile_id]},
+        headers=headers,
+        timeout=10.0,
+    )
+    # Ask the backend, not the local .env: only it knows which key it runs with.
+    if r.status_code == 503 and "OPENAI_API_KEY is not set" in r.text:
+        pytest.skip("The backend has no OPENAI_API_KEY")
+    assert r.status_code == 202, r.text
+    rows = wait_for_ingestion(base_url, cid, staff, resource_id, [profile_id])
+    assert rows[profile_id]["status"] == "SUCCEEDED", rows[profile_id]
+
+    r = httpx.put(
+        f"{rag}/settings",
+        json={
+            "enabled": True,
+            "active_profile_id": profile_id,
+            "similarity_threshold": 0.3,
+            "system_prompt": "Only use the information provided in the tagged context.",
+            "generation_model": RAG_GENERATION_MODEL,
+        },
+        headers=headers,
+        timeout=30.0,
+    )
+    assert r.status_code == 200, f"Enable RAG failed: {r.text}"
+    return rag_base

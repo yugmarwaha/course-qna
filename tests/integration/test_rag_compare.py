@@ -12,7 +12,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from .conftest import login_as_netid
+from .conftest import RAG_GENERATION_MODEL, login_as_netid
 
 
 def _headers(token: str) -> dict:
@@ -23,9 +23,9 @@ def _body(**overrides) -> dict:
     body = {
         "question": "How many slip days do we get?",
         "ingestion_profile": "sliding-window",
-        "similarity_threshold": 0.5,
+        "similarity_threshold": 0.3,
         "system_prompt": "Only use the information provided in the tagged context.",
-        "generation_model": "qwen2.5:1.5b",
+        "generation_model": RAG_GENERATION_MODEL,
     }
     body.update(overrides)
     return body
@@ -92,8 +92,8 @@ class TestCompareValidation:
 # Compare against an ingested profile (session fixture `rag_course`)
 # ---------------------------------------------------------------------------
 
-# Generation can take a while on CPU.
-COMPARE_TIMEOUT = 180
+# More than the worst case of the backend (15 s embedding, 60 s generation).
+COMPARE_TIMEOUT = 90
 
 
 def _rag_compare(base_url, rag_course, **overrides) -> httpx.Response:
@@ -137,7 +137,7 @@ class TestCompareWithProfile:
             assert chunk["resource_type"] == "syllabus"
             assert isinstance(chunk["source_url"], str)
             assert isinstance(chunk["text"], str)
-            assert 0.5 <= chunk["similarity_score"] <= 1.0
+            assert 0.3 <= chunk["similarity_score"] <= 1.0
         assert set(data["metrics"]) == {
             "embedding_time_ms",
             "retrieval_time_ms",

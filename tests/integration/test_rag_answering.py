@@ -4,7 +4,7 @@ Integration tests for the RAG auto-answer, run against the live Docker stack
 
 The retry tests need no ingested content: they cover the retry endpoint's
 access control and its checks before scheduling. The auto-answer tests use the
-session `rag_course` (an ingested syllabus, RAG enabled with qwen2.5:1.5b): a
+session `rag_course` (an ingested syllabus, RAG enabled with gpt-6-luna): a
 matched question gets a cited AI post that staff can accept, an unrelated
 question gets none, and retries never add a second AI post.
 """
@@ -19,9 +19,9 @@ import pytest
 
 from .conftest import login_as_netid
 
-# Design doc 4.9: poll every 2 s for up to 180 s; wait 60 s for "no AI post".
+# Design doc 4.9: poll every 2 s for up to 180 s; wait 80 s for "no AI post".
 AI_POST_TIMEOUT = 180
-NO_AI_POST_WAIT = 60
+NO_AI_POST_WAIT = 80
 
 
 def _headers(token: str) -> dict:
