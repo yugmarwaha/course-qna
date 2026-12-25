@@ -1,7 +1,8 @@
 """Default RAG settings shared by course settings and the compare baseline."""
 
-# Calibrated on 2026-10-22 (design doc 4.10): fewest errors on our own question set.
-DEFAULT_SIMILARITY_THRESHOLD = 0.36
+# Calibrated on 2026-12-25 for text-embedding-3-small (design doc 4.10). Scores of
+# different embedding models can't be compared: calibrate again after a change.
+DEFAULT_SIMILARITY_THRESHOLD = 0.44
 
 # The only OpenAI models that staff can choose, the default first (design doc 4.3.2).
 # A generation model must accept reasoning_effort "none".
