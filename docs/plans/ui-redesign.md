@@ -52,7 +52,7 @@ monospace font.
 | admin | `/users`, `/users/:id` | People, and the course access of one |
 | all | `/login` | Sign in |
 
-The routes, the API and the permissions do not change.
+The routes and the permissions do not change. The API gets one new field, `ai_answering` (Live updates).
 
 ### Keyboard
 

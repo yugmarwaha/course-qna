@@ -1,8 +1,6 @@
 # Design: RAG Auto-Responder for QnA
 
-Status: implemented. On 2026-12-25 the **OpenAI migration** replaced the local services, Ollama
-(generation) and Infinity (embeddings), and was tested with a real key. Section 2.4 is the plan that
-the migration followed. Section 4.10 has the measured results.
+Status: implemented, and tested with a real OpenAI key. Section 4.10 has the measured results.
 
 This document is the specification for the RAG feature. It must be enough on its own to
 implement the feature. If implementation shows a flaw, update this document first, then the
@@ -127,9 +125,6 @@ harness measures exactly what production does.
 
 ### 2.3 Files of the feature
 
-This is the map of the whole feature, most of which exists. For the files that the OpenAI migration
-changes, read section 2.4.
-
 Backend files made for this feature:
 
 | File | Contents |
@@ -183,16 +178,15 @@ Frontend:
 
 | File | Change |
 |---|---|
-| `frontend/student/src/lib/types.ts`, `frontend/staff/src/lib/types.ts` | `author_role` may be `'AI'`; `Post.citations`. The staff file also gets the `Profile`, `Resource`, `Ingestion` and `RagSettings` types. |
-| `frontend/student/src/lib/CourseContext.tsx` | Select the course named in a `?course=` query parameter, when the user has access to it (4.1.4) |
-| `frontend/student/src/pages/QuestionDetailPage.tsx`, `frontend/staff/src/pages/QuestionDetailPage.tsx` | "AI-generated" badge on AI posts; citation list rendered as links |
-| `frontend/staff/src/pages/ResourcesPage.tsx` (new) | List resources and per-profile status; add by URL; upload; re-sync; sync Q&A |
-| `frontend/staff/src/pages/RagSettingsPage.tsx` (new) | Create and delete profiles; edit `course_rag_settings` |
-| `frontend/staff/src/App.tsx` | Routes for the two new pages, and two new `NavLink`s ("Resources", "RAG settings") in the `<nav>` inside `Layout`, next to "Questions" and "Categories" |
-| `frontend/staff/src/lib/api.ts` | API calls for the two new pages; "Retry AI answer" call |
-| `frontend/staff/src/pages/QuestionDetailPage.tsx` | "Retry AI answer" button (staff only, open threads with no AI post) |
+| `frontend/shared/lib/types.ts` | `author_role` may be `'AI'`; `Post.citations`; the `Profile`, `Resource`, `Ingestion` and `RagSettings` types |
+| `frontend/shared/lib/course.tsx` | Select the course named in a `?course=` query parameter, when the user has access to it (4.1.4) |
+| `frontend/shared/board/PostView.tsx` | "AI-generated" label on AI posts; citation list rendered as links |
+| `frontend/shared/board/Thread.tsx`, `useThread.ts` | "Ask the assistant" button (staff only, open threads with no AI post); live refresh (4.2.3) |
+| `frontend/staff/src/pages/ResourcesPage.tsx`, `AddResource.tsx` | List resources and per-profile status; add by URL; upload; re-sync; sync Q&A |
+| `frontend/staff/src/pages/AssistantPage.tsx`, `NewProfile.tsx` | Create and delete profiles; edit `course_rag_settings` |
+| `frontend/staff/src/App.tsx` | Routes and tabs for the two pages |
 
-The admin app has no change. All new UI uses the semantic theme tokens of the light/dark theming.
+The admin app has no part in this feature. The interface design is in `docs/plans/ui-redesign.md`.
 
 Tests, eval and docs:
 
@@ -205,74 +199,11 @@ Tests, eval and docs:
 | `tests/unit/test_chunking.py`, `tests/unit/test_html_sections.py`, `tests/unit/test_url_safety.py`, `tests/unit/test_citations.py` | Splitters, line ranges, HTML normalization, URL safety, fragment encoding |
 | `eval/calibration.json` | Our own calibration questions (section 4.10) |
 | `eval/configs.json`, `eval/report.json`, `eval/report.md` | The comparison config and its output (local, not committed) |
-| `backend/app/{models,schemas,routers,services,common}/README.md`, `frontend/{student,staff}/README.md` | Describe the new files |
+| `backend/app/{models,schemas,routers,services,common}/README.md`, `frontend/{shared,student,staff}/README.md` | Describe the new files |
 
 No new README is needed for `scripts/` or `tests/`. `eval/README.md` describes the evaluation kit.
 The integration tests need the live stack and an OpenAI key, and they cost a little money, so they
 don't run on every pull request.
-
-### 2.4 The OpenAI migration: what changed, in order
-
-**Done on 2026-12-25.** The steps stay here as the plan that was followed; section 7 lists the changes.
-
-Each step is one commit or more, and the unit tests pass after each step.
-
-**Step 0. Clear old data (only on a machine that ran the old stack).** Do this **before** step 2,
-because `docker compose down -v` deletes only the volumes that the Compose file still declares. Run
-`docker compose down -v --remove-orphans`. It deletes **all** QnA data on that machine: the database,
-the vectors, the uploads and the downloaded models. The owner confirms it first. On the development
-laptop there is nothing to delete: a check on 2026-12-25 found no QnA containers or volumes. There is
-no data migration, because vectors from different models can't be compared.
-
-**Step 1. Client, settings and API.**
-
-| File | Change |
-|---|---|
-| `backend/app/services/rag_clients.py` | One OpenAI client replaces the Infinity and Ollama parts (4.3.2). `list_embedding_models()` and `list_generation_models()` go away. The ChromaDB part doesn't change. |
-| `backend/app/services/rag_defaults.py` | `DEFAULT_GENERATION_MODEL`, `EMBEDDING_MODELS`, `GENERATION_MODELS` |
-| `backend/app/services/rag_pipeline.py` | Checks models against the lists, checks the key, and sets `PipelineResult.refused` (4.5.2) |
-| `backend/app/services/ai_answer_service.py` | Skips an empty or refused answer (4.2.4) |
-| `backend/app/routers/rag.py`, `backend/app/schemas/rag.py` | `GET /generation-models`; list checks for profiles, settings and sync; 503 for an empty key on sync and on the AI answer retry (4.3.1, 4.6.2) |
-| `backend/app/config.py` | Add `OPENAI_API_KEY = ""` and `OPENAI_BASE_URL`. Remove `OLLAMA_URL` and `INFINITY_URL`. |
-| `.env.template` | Add `OPENAI_API_KEY=`. Remove `OLLAMA_URL` and `INFINITY_URL`. |
-| `backend/app/common/exceptions.py`, `backend/app/services/url_safety.py` | Comments only |
-| `tests/unit/test_rag_clients.py`, `test_rag_pipeline.py`, `test_rag_schemas.py`, `test_ai_answer.py`, `test_url_safety.py` | New client tests (4.9), new model names |
-
-`ingestion_service.py` and `chunking.py` don't change. They already call `rag_clients.embed` with any
-number of texts, and the batches, the time limits, the retries and the 8,000-character cut are all
-inside that function.
-
-**Step 2. Remove the local AI services.** Delete `infinity/`, `scripts/check_embeddings.py` and
-`tests/unit/test_check_embeddings.py` (they use nothing from step 1). Remove the services `ollama` and
-`infinity`, their volumes and their `depends_on` entries from both Compose files. No environment entry
-is needed for the key: in both files the backend already reads the whole `.env` with `env_file`.
-
-**Step 3. Staff app.** Only `frontend/staff/src/pages/RagSettingsPage.tsx` changes, because it calls the
-generic `api.get`. The generation model becomes a select list from `GET /generation-models`. If the
-saved model is not in the list, the select shows it as "(no longer available)", and saving needs a new
-choice. `DEFAULT_SEMANTIC.similarity_threshold` changes to 0.45 (4.4.3).
-
-**Step 4. Seed data.** Only `scripts/seed_demo.py` changes (4.10).
-
-**Step 5. Integration tests.** `tests/integration/conftest.py` and the three `test_rag_*.py` files
-(4.9).
-
-**Step 6. Docs.** The root `README.md`, `eval/README.md`,
-`backend/app/{common,routers,services}/README.md`, `frontend/staff/README.md`, the skills
-`design-discussion` and `write-spec`, and the status line of this document.
-
-**Step 7. The key and the evaluation.** The owner sets a monthly spend limit in the OpenAI dashboard
-and pastes the key into `.env` as `OPENAI_API_KEY`. Then run `docker compose up -d` (a `restart` does
-not read `.env` again). Next, follow the runbook in 4.10. It changes `eval/calibrate.py`,
-`eval/compare_harness.py` (a docstring), `eval/configs.example.json`, the threshold in
-`rag_defaults.py`, and the results in 4.10.
-
-**The key comes last.** Steps 1 to 6 need no key. The unit tests use a mock transport. The integration
-tests of step 5 are written without the key and first run in step 7.
-
-**An old database that is kept** still names old models. Compare, sync and saving the settings return
-422 `MODEL_NOT_AVAILABLE`, and an automatic answer logs `ai_answer_failed`, until staff create a new
-profile and save the settings.
 
 ---
 
@@ -421,7 +352,7 @@ line (each line is one block element):
   fragment syntax. Encoding at answer time means an encoding fix needs no re-ingest.
 
 The Q&A link carries the course in `?course={course_id}`, and `build_citation` adds it from the
-chunk's `course_id`. The student app's `CourseContext` selects that course when the user has
+chunk's `course_id`. The app (`frontend/shared/lib/course.tsx`) selects that course when the user has
 access to it. Without the parameter, a link opened in a new tab could open under a different
 stored course.
 
@@ -747,8 +678,7 @@ A semantic entry looks like this:
 ```
 
 Sizes count whitespace-separated words, not model tokens. OpenAI's embedding models read up to 8,192
-tokens, so the model is no longer the reason for small chunks. 180 words stays the default because a
-small chunk gives a precise citation and a focused match.
+tokens, so the model allows much larger chunks. The default is 180 words because a small chunk gives a precise citation and a focused match.
 
 **Validation.** The `chunking` JSON is validated by the Pydantic models in `schemas/rag.py`:
 `method` is required; `chunk_size`, `max_size` and `fallback.chunk_size` are 20–500 words;
@@ -899,8 +829,7 @@ PipelineResult(matched, chunks, answer, refused, metrics, top_score)`:
 9. Take `t1 = psutil.cpu_times()`. `cpu_percent = 100 × (busy(t1) − busy(t0)) / (total(t1) −
    total(t0))`, where `total` is the sum of all fields and `busy = total − idle − iowait`; `0.0`
    if the total didn't change. This is the host-wide average CPU over the call. Inside Docker,
-   `/proc/stat` shows the whole host, so the number describes our server only. OpenAI's work is not in it. The field stays because the
-   contract is fixed, but it no longer compares models.
+   `/proc/stat` shows the whole host, so the number describes our server only. OpenAI's work is not in it, so it doesn't compare models.
 
 The auto-answer builds citations from `chunks` (4.1.5). Compare returns `source_url` as stored
 in the metadata (4.1.3).
@@ -1133,7 +1062,7 @@ A restart (a deploy, a crash, or `--reload` in development) kills running tasks.
 - **Startup cleanup.** In `bootstrap.py`, after the schema exists: set every
   `resource_ingestions` row in `PENDING` or `RUNNING` to `FAILED` with
   `error = "Interrupted by restart"`. The staff UI then shows the truth, and staff can re-sync.
-- **Retry.** Ingestion: the re-sync button. AI answers: the "Retry AI answer" endpoint and
+- **Retry.** Ingestion: the re-sync button. AI answers: the "Ask the assistant" endpoint and
   button (4.2.4).
 - **Operational rule.** Don't redeploy while an ingestion runs on the server. Every deploy
   restarts the backend.
@@ -1149,8 +1078,7 @@ profile, and one uploaded syllabus synced into it, and enables RAG with `gpt-6-l
 the real OpenAI API, which costs a few cents at most.
 
 - **Two fixtures.** `rag_base` creates the course, the users, the profile and the uploaded syllabus. It
-  needs no key. `rag_course` builds on it: it syncs the syllabus and enables RAG with threshold 0.3 (it
-  was 0.5 for MiniLM; check it against the calibration).
+  needs no key. `rag_course` builds on it: it syncs the syllabus and enables RAG with threshold 0.3.
 - **The skip rule.** `rag_course` asks the backend, not the local `.env`: it sends the sync request, and
   if the reply is 503 with the message `OPENAI_API_KEY is not set`, it calls `pytest.skip`. The backend is
   the only place that knows which key it runs with.
@@ -1196,8 +1124,6 @@ code fences), the sliding window with overlap, Text Fragment encoding of `-`, `,
 Manual check before a release: open 5 syllabus and schedule citations from the demo course in
 Chrome and Firefox and confirm the highlight. Record the result in the pull request.
 
-The tests that don't name an old model or service stay unchanged and must still pass.
-
 ### 4.10 Evaluation setup
 
 **The invented course (already in the repository).** All content is written for this project. No real person, school or course is
@@ -1218,7 +1144,7 @@ chunker runs. `threads.json` is outside `repo/`, so the zip upload doesn't conta
 "answer", "accepted", "closed"}]}`. A thread may use a category from the file or one that
 `seed_demo.py` already creates for the course.
 
-**The seed script** (`scripts/seed_demo.py`, step 4). Course 1 is the first entry of its `COURSES` list,
+**The seed script** (`scripts/seed_demo.py`). Course 1 is the first entry of its `COURSES` list,
 named "Modern Software Development" today. The script renames it to "Web Application Development", keeps
 its 6 categories and all of its threads (q12 and q13 need them), and adds the 3 categories and 12
 threads from `threads.json`. Course 2 ("General Chemistry I") doesn't change. As today, the bootstrap
@@ -1303,7 +1229,7 @@ can't be compared. A course that already saved its RAG settings keeps its saved 
 guardrail verbatim, `gpt-6-luna`) and one comparison per axis, each changing exactly one
 field. Two alternative system prompts. `gpt-6.1-terra` as the other generation model.
 
-**Runbook for the evaluation (step 7 of 2.4).**
+**Runbook for the evaluation.**
 
 1. `docker compose up -d`, run the migrations, then `python scripts/seed_demo.py`. Note the
    `course_id` of "Web Application Development".
@@ -1350,7 +1276,7 @@ field. Two alternative system prompts. `gpt-6.1-terra` as the other generation m
   "not enough information" and then answers anyway. The sentence split can also miss an
   abbreviation followed by a capital letter ("Dr. Smith").
 - **The backpressure cap is not a queue.** A fifth question while 4 tasks run gets no AI answer.
-  Staff can use "Retry AI answer" later.
+  Staff can use "Ask the assistant" later.
 
 
 - **Stored citations keep their original URL.** A later change to the link format or to
@@ -1374,120 +1300,22 @@ field. Two alternative system prompts. `gpt-6.1-terra` as the other generation m
 
 - **GitHub repositories.** Cloning works only from `GITLAB_HOST`. The way around it is a zip upload. Its
   citations then link to the file, without a line range. GitHub support needs its own token setting,
-  URL check and link rules, and is not part of the migration.
+  URL check and link rules.
 
 ---
 
 ## 7. Revisions
 
-Fresh-context reviews ("cold reads") read only this document and reported gaps. The document
-was revised after each one.
+Add a line here when the design changes. Git has the full history.
 
-**Cold read 1.** Gaps found, and what the revision added:
-
-- Concurrency rules: 409 on a duplicate sync or a delete during ingestion, and a row lock against
-  duplicate AI posts.
-- URL safety for fetching and cloning (4.6.3).
-- A "Context a new reader needs" section, so the document stands alone: the requirements, the five axes
-  and the harness.
-- Full endpoint schemas and the settings defaults (4.6.2).
-- Unambiguous chunk IDs, section splitting and the semantic chunker (4.1.2, 4.4.2).
-- One citation shape (4.1.4, 4.1.5).
-- A CPU metric and timeouts that fit the harness.
-
-**Cold read 2.** The file list in 2.3 was incomplete. The revision completed it.
-
-**Cold read 3** (a brand-new session that read only this document) reported 52 gaps (ranked high, medium
-and low). This revision fixed them as follows:
-
-- **Citations (4.1):** a `heading` field, label rules, `source_url` rules, http(s)-only links,
-  and a Q&A link that carries the course.
-- **Chunking (4.4):** validation, the semantic chunker, markdown line numbering, ATX headings,
-  empty units, size counting and PDF edge cases.
-- **Ingestion (4.6):** HTML normalization, fetch failures, limits and timeouts, one fetch per
-  sync, upsert then delete stale IDs, error scrubbing, upload rules, duplicate and cross-course
-  resources, and a cap on Q&A text.
-- **Answering and services (4.2, 4.3, 4.5):** the `create_ai_post` signature, skip rules, effects
-  on existing behavior, retry feedback, backpressure, the refusal rule, prompt escaping, the
-  context budget, error mapping and the order of checks.
-- **Files and tests (2.3, 4.9, 4.10):** `conftest.py`, `.gitignore`, `html_sections.py`, the staff
-  types, notes on CI and READMEs, test waits and the seed order.
-- **Accepted limitations** moved to section 5.
-
-**Changes made while implementing.** The document is updated first, then the code:
-
-- Ingestion stores the Text Fragment anchors as plain words. `build_citation` encodes them at
-  answer time, so an encoding fix needs no re-ingest (4.1.4).
-- `citations.py` belongs to step 4, because it runs at answer time. Step 3 only writes the
-  metadata fields in 4.1.2.
-- Answer task cap from 20 to 4, because Ollama serves one chat at a time (4.2.4).
-- Retry button and integration test wait 180 s instead of 120 s, longer than the slowest
-  task (4.2.4, 4.9).
-- Refusal rule checks the first sentence, not the first 200 characters (4.2.4).
-- A chunk dropped by the context budget also leaves `retrieved_chunks` and the citations
-  (4.3.2, 4.5.2).
-- Ingestion review: `check_repo_url` rejects a port; `check_fetch_url` also rejects the
-  NAT64 range; zip junk (`__MACOSX`, `._*`) and non-UTF-8 markdown are skipped; web text joins
-  inline tags without extra spaces, so Text Fragment anchors match the browser (4.6.3).
-- The Q&A resource lookup uses the oldest row if two exist, and a re-sync keeps the old
-  `chunk_count` until the new run replaces it (4.6.2, 4.6.4).
-- Ingestion embedding batches wait 300 s instead of 120 s. On the VM CPU, gte-Qwen2 needs
-  about 6 s per chunk, so a batch of 16 code chunks went over 120 s and the repository failed
-  in the `embedding-alt` profile on 2026-10-22 (section 4 Infinity row).
-- The default similarity threshold is 0.36 instead of the 0.65 placeholder, from the calibration run (section 4.10).
-- The second threshold for the threshold axis is 0.54 instead of 0.45 (section 4.10), so the comparison changes `matched` for three questions.
-- Query embedding waits 60 s instead of 20 s. On the VM CPU, gte-Qwen2 queries usually take about 1 s, but some took 10 to 13 s and one went over 20 s, so the harness stopped on a 503 (section 4.3.2). The worst case of 60 s + 150 s can pass the harness's 180 s.
-- Production uvicorn runs with `--proxy-headers --forwarded-allow-ips='*'`, so the 5 per 15 minutes login limit is per client address, not shared by the whole site (section 4.8).
-- Uploaded web pages also get Text Fragment anchors, on their original location URL (4.1.4). Before, only pages from a URL had them, so uploaded pages got no precise citation. If the original location page differs from the upload, the browser finds no match and opens the page at the top, as the plain link did.
-- The seeded eval course is now named "Modern Software Development" (section 4.10). Its threads are unchanged, so the ground truth still applies.
-
-**OpenAI migration (2026-12-25).** The owner decided to run no local AI
-model:
-
-- OpenAI replaces Ollama and Infinity (4.3). ChromaDB stays. The pooling check (old 4.3.4) goes away,
-  because it only checked Infinity.
-- Allowed model lists replace the model checks against the running services (4.3.2, 4.5.1), so an
-  unknown model now fails before any OpenAI call.
-- New: retry and error rules for the OpenAI API (4.3.2), cost and privacy (4.3.4), the
-  `generation-models` endpoint (4.6.2), and the order of the work (2.4).
-- The invented course grew from about 7 KB to about 40 KB, the ground truth from 14 to 28 questions, and
-  the calibration set from 22 to 40 (4.10).
-- The eval course is named "Web Application Development", which is the name in its syllabus. This
-  replaces the rename above.
-- The entries above this one describe the old local models and stay as history. Their step numbers belong
-  to the first implementation, not to section 2.4.
-
-**Cold read 4 (2026-12-25)**, a fresh agent that read only this document, reported 29 gaps in the
-migration plan and the older text. The main changes:
-
-- **Retry rule (4.3.2):** the first version treated `rate_limit_exceeded` as a spend limit and never
-  retried it. The credit and spend codes are now named, and a timeout is not retried.
-- **File list (2.4):** a table of the files in step 1, and a statement of which files don't change. The
-  key and the evaluation are now the last step.
-- **Old data (2.4):** the cleanup runs before the services leave the Compose file.
-- **Refusals (4.2.4, 4.3.2, 4.5.2):** a `refused` flag, so a refusal by the model is never posted.
-- **Empty key (4.3.1):** sync and retry return 503 at once.
-- **Tests (4.9):** two fixtures, so the tests that need no OpenAI run without a key.
-- **Seed script and evaluation (4.10):** exact seed behavior and a runbook.
-- **Older text:** fragment anchors for uploads (4.6.4), unsafe zip entries and NAT64 (4.6.3).
-
-**Changes made while implementing the OpenAI migration (2026-12-25):**
-
-- `temperature: 0` is sent, because both generation models accept it (4.3.2).
-- The default threshold is 0.44 and the second one is 0.55 (4.10).
-- `type-tailored` got much smaller limits. With the first values it made exactly the same 134 chunks as
-  `sliding-window`, so the chunking comparison measured nothing. The runbook check now looks for that
-  (4.4.3, 4.10).
-- The backend and Alembic connect to MySQL with TLS, because `asyncmy` 0.3 refuses a password login
-  without it. The certificate is not checked, because MySQL signs its own (`backend/app/database.py`).
-- The integration tests that sync Q&A history also need the `rag_course` fixture, so they skip without a
-  key (4.9).
-- The refusal rule also recognizes "the provided information doesn't say …" (4.2.4). The old phrases
-  recognized 1 of 56 refusals of the new models, so the AI would have posted them.
-- `expected_source` of q12 and q13 is now a real URL part (section 5).
-- Every write endpoint commits before its response is sent. Before, 8 admin and category endpoints
-  committed after it, so a client that acted at once could miss its own change. The integration tests
-  found this.
-- Threads and boards load again by themselves, and `QuestionDetail` has `ai_answering` (4.2.3).
-- The interface was rebuilt (`docs/plans/ui-redesign.md`). The three apps now share `frontend/shared/`. The
-  `frontend/` paths in section 2 name the files before that. "Retry AI answer" is now "Ask the assistant".
+- **2026-12-25, OpenAI only.** The OpenAI API creates the embeddings and the answers (4.3). Fixed model
+  lists, retry and error rules (4.3.2), cost and privacy (4.3.4).
+- **2026-12-25, calibration.** The default threshold is 0.44 and the second one is 0.55 (4.10). The
+  `type-tailored` limits are smaller, so its chunks differ from those of `sliding-window` (4.4.3).
+- **2026-12-25, refusals.** The refusal rule knows the phrases of the OpenAI models (4.2.4).
+- **2026-12-25, commits.** Every write endpoint commits before its response is sent, so a client that acts
+  at once sees its own change.
+- **2026-12-25, database.** The backend and Alembic connect to MySQL with TLS. The certificate is not
+  checked, because MySQL signs its own (`backend/app/database.py`).
+- **2026-12-25, interface.** The three apps share `frontend/shared/`. Threads and boards load again by
+  themselves, and `QuestionDetail` has `ai_answering` (4.2.3).
