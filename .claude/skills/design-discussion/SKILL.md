@@ -47,7 +47,7 @@ For RAG, the draft must reach a position on each of these points:
    markdown, page number for PDF, matched text for a web-page Text Fragment link).
 2. How an AI answer fits the thread model: a labeled post, a new `author_role` value, and
    acceptance by staff through the existing mechanism.
-3. The service architecture: how Ollama, Infinity and ChromaDB join the Docker Compose stack.
+3. The service architecture: how the backend uses the OpenAI API and ChromaDB.
 4. The configuration split: chunking and embedding model are set at ingestion time (ingestion
    profiles). Similarity threshold, system prompt and generation model are set per request.
 5. The `POST /api/courses/{course_id}/rag/compare` contract (a staff dry run that writes no posts).

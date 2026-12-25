@@ -58,8 +58,8 @@ JSON `{"error": <code>, "message": <message>}` with the matching status:
 | `NotFoundError` | 404 | `NOT_FOUND` |
 | `ConflictError` | 409 | `CONFLICT` |
 | `PayloadTooLargeError` | 413 | `PAYLOAD_TOO_LARGE` |
-| `ModelNotAvailableError` | 422 | `MODEL_NOT_AVAILABLE` — an Ollama or Infinity model isn't served |
-| `ServiceUnavailableError` | 503 | `SERVICE_UNAVAILABLE` — Ollama, Infinity or ChromaDB unreachable |
+| `ModelNotAvailableError` | 422 | `MODEL_NOT_AVAILABLE` — a model isn't in the allowed list, or OpenAI doesn't have it |
+| `ServiceUnavailableError` | 503 | `SERVICE_UNAVAILABLE` — OpenAI or ChromaDB failed, or `OPENAI_API_KEY` is not set |
 
 `register_exception_handlers(app)` also installs:
 - a **422** handler for request-validation errors →

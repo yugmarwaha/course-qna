@@ -94,7 +94,7 @@ Two config patterns appear throughout:
 - **Settings:** `SettingsIn` and `SettingsOut`: `enabled`, `active_profile_id`,
   `similarity_threshold`, `system_prompt`, `generation_model`.
 - **Answering:** `CompareRequest`, `CompareResponse` (with `RetrievedChunk` and
-  `CompareMetrics`), `AiAnswerScheduled` and `EmbeddingModelsOut`.
+  `CompareMetrics`), `AiAnswerScheduled` and `ModelsOut`.
 
 ## Things to know before changing these
 

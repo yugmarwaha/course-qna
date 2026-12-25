@@ -99,8 +99,10 @@ students here.
 
 ## `rag.py` — RAG ingestion (all `require_course_staff`)
 
-Under `/courses/{course_id}/rag`: `embedding-models`; `profiles` (GET, POST, DELETE `/{id}`);
+Under `/courses/{course_id}/rag`: `embedding-models` and `generation-models` (the allowed lists);
+`profiles` (GET, POST, DELETE `/{id}`);
 `resources` (GET, POST, `upload`, DELETE `/{id}`, `POST /{id}/sync`); `qa-history/sync`;
 `settings` (GET, PUT); `compare`. Plus `POST /courses/{course_id}/questions/{question_id}/ai-answer`.
-An ID from another course gets 404. Sync endpoints only set rows to `PENDING` and schedule
+An ID from another course gets 404. Sync and the AI answer retry get 503 when the backend has no
+OpenAI key. Sync endpoints only set rows to `PENDING` and schedule
 `ingestion_service.ingest_task`; the task does the work. URL checks live in `services/url_safety.py`.

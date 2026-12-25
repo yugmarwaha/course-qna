@@ -30,7 +30,7 @@ For `docs/design-rag.md`, include all of these:
 - **Detailed Implementation**: step-by-step details for each of the five points:
   1. The citation data model.
   2. How an AI answer fits the thread model.
-  3. The service architecture (Ollama, Infinity, ChromaDB).
+  3. The service architecture (the OpenAI API, ChromaDB).
   4. The ingestion-time and query-time configuration split.
   5. The `/rag/compare` contract and the configuration behind it.
 

@@ -9,7 +9,7 @@ runs the full pipeline and writes no posts.
 | Path | What it is |
 |---|---|
 | `sample_data/` | An invented course, "Web Application Development": a syllabus and a schedule page (HTML), lecture notes (Markdown and two PDFs), docs for two assignment projects and four student guides. |
-| `sample_data/threads.json` | 12 invented Q&A threads for the same course. `scripts/seed_demo.py` does not read this file yet; that change is part of the OpenAI plan in `docs/design-rag.md`. |
+| `sample_data/threads.json` | 12 invented Q&A threads for the same course. `scripts/seed_demo.py` posts them, with 3 more categories. |
 | `ground_truth.json` | 28 questions. 25 have an expected source and an expected answer, from `sample_data/` or from the threads seeded by `scripts/seed_demo.py`. Question `q14` is out of scope on purpose: the pipeline should return no match instead of guessing. `q27` and `q28` are hard negatives: they use words from the course, but nothing answers them. |
 | `calibration.json` | A separate set of in-scope and out-of-scope questions for picking the similarity threshold, so the threshold is not tuned on the test set. |
 | `configs.example.json` | A template with a baseline configuration and one comparison per axis. Copy it to `configs.json` (ignored by Git) and edit it. |
@@ -37,12 +37,13 @@ comparisons need a manual step first:
    - A zip of `sample_data/repo/` as a repository resource. `scripts/build_eval_zip.sh` builds it.
    - Historical Q&A needs no action. It reads the board's own seeded threads.
    - At minimum, ingest three profiles: `sliding-window` with the baseline embedding model,
-     `type-tailored` with the same model (the chunking axis), and `sliding-window` with the
-     alternate embedding model (the embedding axis).
+     `type-tailored` with the same model (the chunking axis), and `embedding-alt`, which has the
+     baseline chunking and the other embedding model (the embedding axis).
 2. **Copy `configs.example.json` to `configs.json`.** Set `course_id`, define `baseline` once, and
    list one `comparisons` entry per axis.
-3. **Pull every generation model that `configs.json` names** into Ollama. The endpoint never
-   pulls a model.
+3. **Check that the backend has an `OPENAI_API_KEY`** and that every generation model in
+   `configs.json` is in `GENERATION_MODELS` (`backend/app/services/rag_defaults.py`). A run costs
+   money: each matched question in each configuration is one OpenAI answer.
 4. **Run the harness:**
    ```bash
    python eval/compare_harness.py
@@ -66,4 +67,4 @@ HARNESS_BASE_URL=http://<host> HARNESS_ADMIN_PASSWORD='<admin password>' \
 ```
 
 The deployment needs its own copy of everything the comparison uses: the ingested profiles and
-the pulled generation models.
+an OpenAI key.

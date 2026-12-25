@@ -26,7 +26,7 @@ actual work against the database.
 | `roster_service.py` | Student roster import (Canvas CSV or pre-mapped rows) |
 | `staff_service.py` | Staff CSV import — creates accounts and grants STAFF immediately |
 | `bootstrap.py` | Creates the first admin and the AI system user at startup |
-| `rag_clients.py` | Thin clients for Infinity, Ollama and ChromaDB (RAG) |
+| `rag_clients.py` | Thin clients for the OpenAI API and ChromaDB (RAG) |
 | `rag_pipeline.py` | `run_pipeline`: embed, retrieve, threshold, prompt, generate (RAG) |
 | `ai_answer_service.py` | The auto-answer background task, refusal rule, retry bookkeeping |
 | `citations.py` | `build_citation`: a citation link and label from chunk metadata |
@@ -138,20 +138,24 @@ needed.
 ## `rag_clients.py` — RAG service clients
 
 The only module that talks to the RAG services. These functions take no `db`.
-- **Infinity:** `list_embedding_models()`, `embed(model, texts, timeout=...)`.
-  `embed` sends batches of 16 and returns vectors in input order. Use
-  `timeout=QUERY_EMBED_TIMEOUT` (20 s) for one query; the default is 120 s.
-- **Ollama:** `list_generation_models()`, `chat(model, system, user)` —
-  non-streaming, `temperature 0`, `seed 42`, `num_ctx 8192`, `num_predict 512`,
-  150 s timeout. It never pulls a
-  model; an unknown model raises `ModelNotAvailableError`.
+- **OpenAI, embeddings:** `embed(model, texts, timeout=...)` sends batches of 64
+  and returns vectors in input order. Use `timeout=QUERY_EMBED_TIMEOUT` (15 s)
+  for one query; the default is 60 s per batch.
+- **OpenAI, answers:** `chat(model, system, user)` → `ChatReply(text, refused)`.
+  Non-streaming, `reasoning_effort: none`, at most 512 tokens, 60 s.
+- **OpenAI, errors:** a connection error, a 5xx and a rate limit are tried 3 times
+  in the time limit. A timeout, a rejected key and a credit or spend limit are not.
+  All raise `ServiceUnavailableError` (503); a model that OpenAI doesn't have
+  raises `ModelNotAvailableError` (422). The key, the prompt and OpenAI's error
+  text never go into a log line or a response.
+- `require_openai_key()` raises a 503 when `OPENAI_API_KEY` is empty.
 - **ChromaDB:** `collection_name(course_id, profile_name)` → `c{id}-{name}`;
   `create_collection` (cosine), `delete_collection`, `count`, `add_chunks`,
   `delete_where`, `query`. `query` returns `similarity_score = 1 - distance`,
   best first. A missing collection counts as empty. The ChromaDB client is
   synchronous, so each call runs in the threadpool; the client is created on
   first use, because creating it opens a connection.
-- An unreachable service or a 5xx raises `ServiceUnavailableError` (503).
+- An unreachable ChromaDB raises `ServiceUnavailableError` (503).
 - Tests replace `_client` to inject an `httpx.MockTransport`.
 
 ## `rag_pipeline.py` — the RAG pipeline
@@ -159,11 +163,12 @@ The only module that talks to the RAG services. These functions take no `db`.
 `run_pipeline(course_id, profile, question, threshold, system_prompt,
 generation_model)` is shared by the auto-answer and `/rag/compare`. It raises
 `ConflictError` (409) if `c{course_id}-{profile.name}` is missing or empty,
-checks both models exist (422 otherwise; it never pulls or falls back), embeds
+checks both models against the lists in `rag_defaults.py` (422 otherwise; it never
+falls back to another model), checks the key, embeds
 `profile.query_prefix + question`, queries `min(RAG_TOP_K, count)` chunks,
 keeps those with score ≥ `threshold` (never a negative score), and calls
-Ollama only if any were kept. It returns `PipelineResult(matched, chunks,
-answer, metrics, top_score)`; `top_score` is the best score before the filter.
+the chat model only if any were kept. It returns `PipelineResult(matched, chunks,
+answer, refused, metrics, top_score)`; `refused` means the model declined; `top_score` is the best score before the filter.
 `build_user_message` wraps each chunk in a tag per resource type, replaces
 `</` with `<\/` in chunk text and the question so they can't close a tag, and
 applies `html.escape` to attribute values. It reads no database.
@@ -175,7 +180,7 @@ applies `html.escape` to attribute values. It reads no database.
 `routers/qa.py::create_question` (after its commit) and the retry endpoint use
 it. The task reads `course_rag_settings` (skips if disabled), closes its
 session, runs the pipeline on the title and body cut to 2000 characters,
-skips an empty collection (`reason=empty_collection`), a no-match or a refusal (`is_refusal`: a
+skips an empty collection (`reason=empty_collection`), a no-match, an empty answer, or a refusal (`result.refused`, or `is_refusal`: a
 first sentence with a "can't answer" phrase, under 40 words), then calls
 `qa_service.create_ai_post` as the first statement of a new transaction.
 `citations_for` keeps at most 3 citations, one per URL, in score order. The

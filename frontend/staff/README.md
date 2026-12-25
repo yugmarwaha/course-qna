@@ -212,7 +212,8 @@ staff app does not call it.
   `RUNNING`. Delete is disabled while a sync runs.
 - **RAG settings:** create a profile (name, embedding model, query prefix, and chunking for web,
   markdown and PDF), delete a profile, and save the answering settings (enabled, active profile,
-  threshold, generation model, system prompt). Creating a profile ingests nothing: sync resources
+  threshold, generation model, system prompt). The model lists come from the API; a saved model that
+  is not in the list shows as "(no longer available)". Creating a profile ingests nothing: sync resources
   afterward.
 - **Retry AI answer (`QuestionDetailPage`):** shown on an open thread with no AI post. It calls
   `POST /ai-answer` and polls the thread every 3 s for up to 180 s.
