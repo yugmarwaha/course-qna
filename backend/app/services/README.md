@@ -142,7 +142,7 @@ The only module that talks to the RAG services. These functions take no `db`.
   and returns vectors in input order. Use `timeout=QUERY_EMBED_TIMEOUT` (15 s)
   for one query; the default is 60 s per batch.
 - **OpenAI, answers:** `chat(model, system, user)` → `ChatReply(text, refused)`.
-  Non-streaming, `reasoning_effort: none`, at most 512 tokens, 60 s.
+  Non-streaming, `reasoning_effort: none`, `temperature: 0`, at most 512 tokens, 60 s.
 - **OpenAI, errors:** a connection error, a 5xx and a rate limit are tried 3 times
   in the time limit. A timeout, a rejected key and a credit or spend limit are not.
   All raise `ServiceUnavailableError` (503); a model that OpenAI doesn't have

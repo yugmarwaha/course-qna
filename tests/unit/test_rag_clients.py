@@ -150,6 +150,7 @@ async def test_chat_request_and_trimmed_reply(mock_openai):
         ],
         "reasoning_effort": "none",
         "max_completion_tokens": 512,
+        "temperature": 0,
         "store": False,
     }
 

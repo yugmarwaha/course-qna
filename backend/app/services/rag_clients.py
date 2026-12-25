@@ -210,6 +210,8 @@ async def chat(model: str, system: str, user: str) -> ChatReply:
             # effort could use them all and return an empty answer.
             "reasoning_effort": "none",
             "max_completion_tokens": MAX_ANSWER_TOKENS,
+            # More repeatable answers. Both allowed models accept it without reasoning.
+            "temperature": 0,
             "store": False,
         },
         CHAT_TIMEOUT,
