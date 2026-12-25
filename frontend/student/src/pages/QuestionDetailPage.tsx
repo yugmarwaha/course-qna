@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowLeft, Lock } from 'lucide-react';
 import { api } from '../lib/api';
 import { useCourse } from '../lib/CourseContext';
@@ -10,9 +10,14 @@ import Composer from '../components/Composer';
 import PostCard, { Avatar } from '../components/PostCard';
 import { timeAgo } from '../lib/utils';
 
+// The slowest AI answer takes 75 s (15 s of embedding plus 60 s of generation).
+const AI_POLL_MS = 2_000;
+const AI_POLL_LIMIT_MS = 90_000;
+
 export default function QuestionDetailPage() {
   const { courseId } = useCourse();
   const { questionId } = useParams();
+  const justAsked = (useLocation().state as { justAsked?: boolean } | null)?.justAsked ?? false;
   const [question, setQuestion] = useState<QuestionDetail | null>(null);
   const [kind, setKind] = useState<'ANSWER' | 'FOLLOWUP'>('FOLLOWUP');
   const [body, setBody] = useState('');
@@ -29,6 +34,43 @@ export default function QuestionDetailPage() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseId, questionId]);
+
+  // After the student asks, load the thread again until the AI answer appears.
+  const waitingForAi =
+    justAsked &&
+    question?.status === 'OPEN' &&
+    String(question.id) === questionId &&
+    !question.posts.some((p) => p.author_role === 'AI');
+
+  useEffect(() => {
+    if (!waitingForAi) return;
+    const deadline = Date.now() + AI_POLL_LIMIT_MS;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function poll() {
+      try {
+        const data = await api.get<QuestionDetail>(`/courses/${courseId}/questions/${questionId}`);
+        if (stopped) return;
+        // Posts are never deleted, so a reply without a post we show is out of date.
+        setQuestion((shown) =>
+          shown?.posts.every((s) => data.posts.some((p) => p.id === s.id)) ? data : shown
+        );
+      } catch {
+        // Try again at the next turn.
+      }
+      schedule();
+    }
+    function schedule() {
+      if (!stopped && Date.now() < deadline) timer = setTimeout(() => void poll(), AI_POLL_MS);
+    }
+
+    schedule();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [waitingForAi, courseId, questionId]);
 
   async function handlePost(e: React.FormEvent) {
     e.preventDefault();

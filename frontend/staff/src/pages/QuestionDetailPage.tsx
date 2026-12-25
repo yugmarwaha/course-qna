@@ -86,7 +86,7 @@ export default function QuestionDetailPage() {
   }
 
   // Ask for an AI answer, then poll until the post appears. The slowest task is
-  // 20 s of embedding plus 150 s of generation (design 4.2.4), so wait up to 180 s.
+  // 15 s of embedding plus 60 s of generation (design 4.2.4). Wait up to 180 s.
   async function retryAiAnswer() {
     if (!courseId) return;
     setError('');

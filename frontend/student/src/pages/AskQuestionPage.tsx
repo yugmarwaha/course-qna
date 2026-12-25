@@ -72,7 +72,7 @@ export default function AskQuestionPage() {
         body,
         category_ids: Array.from(selected),
       });
-      navigate(`/questions/${question.id}`);
+      navigate(`/questions/${question.id}`, { state: { justAsked: true } });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to post question');
     } finally {

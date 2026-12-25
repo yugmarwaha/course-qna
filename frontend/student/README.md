@@ -157,6 +157,8 @@ If the user has no courses, `QuestionsPage` shows "You aren't enrolled in any co
   badge, an "Answer" or "Follow-up" badge, the time, and "Verified by staff" when `is_accepted` is true. While the
   thread is `OPEN`, the `Composer` lets the student post as a "Follow-up" (the default) or an "Answer".
   When the thread is `CLOSED`, the form is replaced by a notice that staff closed it.
+  After the student asks a question, the page loads the thread every 2 s for up to 90 s, until the AI
+  answer appears. Other readers need a reload to see new posts.
 
 ## Styling
 
