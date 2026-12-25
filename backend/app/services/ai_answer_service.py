@@ -42,6 +42,20 @@ REFUSAL_PHRASES = (
     "can't answer",
     "i don't know",
     "no information",
+    "can't determine",
+    "cannot determine",
+    "can't tell",
+    "cannot tell",
+)
+# "The provided information doesn't say when the gym opens." This is how the allowed
+# models refuse, so check it again when GENERATION_MODELS changes (design doc 4.2.4).
+# The verbs are about what a text contains, so "the syllabus doesn't allow late work"
+# is an answer.
+SOURCE_LACKS_ANSWER = re.compile(
+    r"\b(?:context|information|materials?|syllabus|schedule|excerpts?|documents?|sources?)"
+    r" (?:do|does)(?: not|n't)"
+    r" (?:say|state|include|contain|specify|explain|provide|mention|identify|address"
+    r"|cover|describe|indicate|list|give|clarify)\b"
 )
 REFUSAL_MAX_WORDS = 40
 # A sentence ends at a newline, or at `.`, `!` or `?` followed by whitespace and
@@ -59,8 +73,9 @@ def is_refusal(answer: str) -> bool:
     end = SENTENCE_END.search(answer)
     first_sentence = (answer[: end.start()] if end else answer).lower()
     first_sentence = first_sentence.replace("’", "'")
-    return len(answer.split()) < REFUSAL_MAX_WORDS and any(
-        phrase in first_sentence for phrase in REFUSAL_PHRASES
+    return len(answer.split()) < REFUSAL_MAX_WORDS and (
+        any(phrase in first_sentence for phrase in REFUSAL_PHRASES)
+        or SOURCE_LACKS_ANSWER.search(first_sentence) is not None
     )
 
 

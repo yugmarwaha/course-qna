@@ -30,6 +30,11 @@ from app.services.rag_pipeline import PipelineResult
         # A decimal or an abbreviation doesn't end the first sentence early.
         "In section 2.1 there is no information about parking.",
         "The context, e.g. the syllabus, has no information about parking.",
+        # How the OpenAI models refuse (collected on 2026-12-25).
+        "The provided information doesn’t say when the campus gym opens.",
+        "The provided context does not state how many students are in the course.",
+        "The provided syllabus excerpts do not contain information about certificates.",
+        "I can’t tell without a city and current weather data.",
     ],
 )
 def test_short_refusals(answer):
@@ -45,6 +50,9 @@ def test_short_refusals(answer):
         "You get 3 slip days. There is no information about extensions.",
         "You get 3.5 slip days. There is no information about extensions.",
         "Slip days: 3\nno information about extensions.",
+        # The source says something; it doesn't lack the answer.
+        "No. The syllabus doesn't allow late work after three days.",
+        "The schedule does not have a lab in week 8.",
         # 40 words or more: treated as a real answer.
         "Not enough information on extensions, but " + "the policy says more. " * 10,
     ],

@@ -181,7 +181,8 @@ applies `html.escape` to attribute values. It reads no database.
 it. The task reads `course_rag_settings` (skips if disabled), closes its
 session, runs the pipeline on the title and body cut to 2000 characters,
 skips an empty collection (`reason=empty_collection`), a no-match, an empty answer, or a refusal (`result.refused`, or `is_refusal`: a
-first sentence with a "can't answer" phrase, under 40 words), then calls
+first sentence that says it can't answer or that the source lacks the answer,
+under 40 words), then calls
 `qa_service.create_ai_post` as the first statement of a new transaction.
 `citations_for` keeps at most 3 citations, one per URL, in score order. The
 task never raises; failures are logged as `ai_answer_failed`.
