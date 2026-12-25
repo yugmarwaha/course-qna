@@ -31,8 +31,10 @@ Optional environment variables (defaults shown):
     ADMIN_PASSWORD  change_me_admin
 """
 
+import json
 import os
 import sys
+from pathlib import Path
 
 import httpx
 
@@ -44,7 +46,8 @@ G = "\033[92m✓\033[0m"
 AR = "\033[94m→\033[0m"
 
 # ---------------------------------------------------------------------------
-# Course 1 — Modern Software Development (support board content)
+# Course 1 — Web Application Development (support board content). More categories and
+# threads come from eval/sample_data/threads.json.
 # ---------------------------------------------------------------------------
 
 SWDEV_CATEGORIES = [
@@ -278,12 +281,26 @@ CHEM_QUESTIONS = [
 # Courses to seed
 # ---------------------------------------------------------------------------
 
+THREADS_FILE = Path(__file__).parent.parent / "eval" / "sample_data" / "threads.json"
+THREADS = json.loads(THREADS_FILE.read_text(encoding="utf-8"))
+
 COURSES = [
     {
-        "name": "Modern Software Development",
+        "name": "Web Application Development",
         "semester": "Fall 2026",
-        "categories": SWDEV_CATEGORIES,
-        "questions": SWDEV_QUESTIONS,
+        "categories": SWDEV_CATEGORIES + THREADS["categories"],
+        "questions": SWDEV_QUESTIONS
+        + [
+            (
+                t["title"],
+                t["body"],
+                t["categories"],
+                t["answer"],
+                t["accepted"],
+                t["closed"],
+            )
+            for t in THREADS["threads"]
+        ],
     },
     {
         "name": "General Chemistry I",
