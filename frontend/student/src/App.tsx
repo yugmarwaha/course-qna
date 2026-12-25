@@ -1,95 +1,58 @@
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { LogOut, MessageCircleQuestion, SquarePen } from 'lucide-react';
-import Brand from './components/Brand';
-import NavIcon from './components/NavIcon';
-import Tip from './components/Tip';
-import ThemeToggle from './components/ThemeToggle';
-import { CourseProvider, useCourse } from './lib/CourseContext';
-import LoginPage from './pages/LoginPage';
-import QuestionsPage from './pages/QuestionsPage';
-import AskQuestionPage from './pages/AskQuestionPage';
-import QuestionDetailPage from './pages/QuestionDetailPage';
-
-function RequireAuth() {
-  const token = localStorage.getItem('token');
-  if (!token) return <Navigate to="/login" replace />;
-  return <Outlet />;
-}
+import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Plus } from 'lucide-react';
+import Board from '@shared/board/Board';
+import Compose from '@shared/board/Compose';
+import Thread from '@shared/board/Thread';
+import { CourseProvider, useCourse } from '@shared/lib/course';
+import { buttonClass } from '@shared/ui/Button';
+import Login from '@shared/ui/Login';
+import Shell, { CourseMenu, RequireAuth, RequireCourse } from '@shared/ui/Shell';
+import { api } from './api';
 
 function Layout() {
   const navigate = useNavigate();
-  const location = useLocation();
-  const { courses, courseId, setCourseId, refresh } = useCourse();
-
-  function logout() {
-    localStorage.removeItem('token');
-    void refresh(); // clears course state so it doesn't leak into the next login
-    navigate('/login');
-  }
-
+  const { refresh } = useCourse();
   return (
-    <div className="min-h-screen">
-      <header className="z-20 border-b md:sticky md:top-0 border-border bg-surface/90 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-6 py-3 flex flex-wrap items-center gap-x-6 gap-y-3 lg:flex-nowrap">
-          <Brand label="QnA" />
-          <nav className="flex items-center gap-1">
-            <NavIcon to="/questions" end label="Questions" icon={MessageCircleQuestion} />
-            <NavIcon to="/questions/new" label="Ask a question" icon={SquarePen} />
-          </nav>
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-3 max-sm:order-2 max-sm:basis-full">
-            {courses.length === 1 && (
-              <span className="max-w-[16rem] truncate rounded-full bg-accent-subtle px-3.5 py-1.5 text-sm font-semibold text-accent-text">
-                {courses[0].name}
-              </span>
-            )}
-            {courses.length > 1 && (
-              <label className="flex min-w-0 items-center gap-2 whitespace-nowrap text-sm text-fg-muted max-sm:flex-1">
-                <span className="hidden xl:inline">Course:</span>
-                <select
-                  value={courseId ?? ''}
-                  onChange={(e) => setCourseId(Number(e.target.value))}
-                  aria-label="Course"
-                  className="w-full min-w-0 max-w-[15rem] truncate rounded-xl max-sm:max-w-none border-[1.5px] border-border-strong bg-surface-field px-2.5 py-1.5 text-sm text-fg"
-                >
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.semester})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <Tip label="Log out">
-              <button
-                onClick={logout}
-                aria-label="Log out"
-                className="grid h-10 w-10 place-items-center rounded-full text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg"
-              >
-                <LogOut size={19} aria-hidden="true" />
-              </button>
-            </Tip>
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
-      <div key={location.pathname} className="anim-screen">
-        <Outlet />
-      </div>
-    </div>
+    <Shell
+      title={<CourseMenu onChange={() => navigate('/questions')} />}
+      onLogout={refresh}
+      action={
+        <Link to="/questions/new" className={buttonClass('primary', 'sm')}>
+          <Plus size={16} aria-hidden="true" /> Ask
+        </Link>
+      }
+    />
+  );
+}
+
+function LoginPage() {
+  const { refresh } = useCourse();
+  return (
+    <Login
+      api={api}
+      title="Ask your course."
+      about="Answers from staff, classmates and the course materials."
+      netid
+      onSignedIn={refresh}
+    />
   );
 }
 
 export default function App() {
   return (
     <BrowserRouter basename={import.meta.env.BASE_URL}>
-      <CourseProvider>
+      <CourseProvider api={api}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route element={<RequireAuth />}>
             <Route element={<Layout />}>
-              <Route path="/questions" element={<QuestionsPage />} />
-              <Route path="/questions/new" element={<AskQuestionPage />} />
-              <Route path="/questions/:questionId" element={<QuestionDetailPage />} />
+              <Route element={<RequireCourse />}>
+                <Route path="/questions" element={<Board />}>
+                  <Route index element={<Compose />} />
+                  <Route path="new" element={<Compose />} />
+                  <Route path=":id" element={<Thread />} />
+                </Route>
+              </Route>
             </Route>
           </Route>
           <Route path="*" element={<Navigate to="/questions" replace />} />
