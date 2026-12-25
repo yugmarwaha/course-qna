@@ -93,7 +93,7 @@
       "id": "q12",
       "question": "My migrations are stuck in a bad state in development — what's the safe way to reset?",
       "resource_type": "historical_qa",
-      "expected_source": "in-app thread (seeded by scripts/seed_demo.py)",
+      "expected_source": "/student/questions/",
       "expected_source_section": "\"alembic upgrade head fails with 'table already exists' — how do I reset?\"",
       "expected_answer": "In development it's safe to nuke the volume and start clean: docker compose down -v (removes the MySQL volume), then docker compose up --build, then docker compose run --rm backend alembic upgrade head again. Don't do this against anything with data you care about — -v is destructive."
     },
@@ -101,7 +101,7 @@
       "id": "q13",
       "question": "What's the actual difference between CLAUDE.md and .claude/settings.json?",
       "resource_type": "historical_qa",
-      "expected_source": "in-app thread (seeded by scripts/seed_demo.py)",
+      "expected_source": "/student/questions/",
       "expected_source_section": "\"What's the actual difference between CLAUDE.md and .claude/settings.json?\"",
       "expected_answer": "CLAUDE.md is prose, auto-loaded at session start, for codebase overview/conventions/behavioral rules. .claude/settings.json is structured config — permissions, hooks, environment variables. There's no 'rules' field in settings.json; behavioral rules always belong in CLAUDE.md prose."
     },
