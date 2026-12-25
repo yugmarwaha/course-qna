@@ -10,10 +10,14 @@ Run with:
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
 import pytest
 
 from app.services import ai_answer_service
 from app.services.ai_answer_service import answers_busy, citations_for, is_refusal
+from app.services.rag_pipeline import PipelineResult
 
 
 @pytest.mark.parametrize(
@@ -86,3 +90,62 @@ def test_citations_one_per_url_at_most_three_in_score_order():
         "url": "https://a",
         "similarity_score": 0.9123,
     }
+
+
+@pytest.mark.parametrize(
+    "answer, refused, posted",
+    [
+        ("Three slip days.", False, True),
+        ("I'm sorry, I can't help with that.", True, False),
+        ("", False, False),
+        ("The context does not contain enough information.", False, False),
+    ],
+)
+async def test_task_posts_only_real_answers(monkeypatch, answer, refused, posted):
+    row = SimpleNamespace(title="Slip days?", body="How many?")
+    rag_settings = SimpleNamespace(
+        enabled=True,
+        active_profile_id=1,
+        similarity_threshold=0.3,
+        system_prompt="s",
+        generation_model="gpt-6-luna",
+    )
+
+    class Db:
+        async def get(self, model, key):
+            if model is ai_answer_service.CourseRagSettings:
+                return rag_settings
+            return SimpleNamespace(name="p")
+
+        async def execute(self, statement):
+            return SimpleNamespace(one_or_none=lambda: row)
+
+        async def commit(self):
+            pass
+
+    @asynccontextmanager
+    async def session():
+        yield Db()
+
+    async def run_pipeline(*args):
+        return PipelineResult(
+            matched=True,
+            chunks=[chunk("https://a", 0.9)],
+            answer=answer,
+            refused=refused,
+            top_score=0.9,
+        )
+
+    posts = []
+
+    async def create_ai_post(db, course_id, question_id, body, citations):
+        posts.append(body)
+        return SimpleNamespace(id=1)
+
+    monkeypatch.setattr(ai_answer_service, "AsyncSessionLocal", session)
+    monkeypatch.setattr(ai_answer_service, "run_pipeline", run_pipeline)
+    monkeypatch.setattr(ai_answer_service.qa_service, "create_ai_post", create_ai_post)
+
+    await ai_answer_service.answer_question_task(1, 2)
+
+    assert posts == ([answer] if posted else [])

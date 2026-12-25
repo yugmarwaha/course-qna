@@ -28,7 +28,7 @@ SEMANTIC = {
 def profile(**overrides) -> dict:
     data = {
         "name": "sliding-window",
-        "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+        "embedding_model": "text-embedding-3-small",
         "chunking": {"web": SLIDING, "markdown": SLIDING, "pdf": SLIDING},
     }
     data.update(overrides)
@@ -77,7 +77,7 @@ def test_compare_request_rejects_extra_fields():
             ingestion_profile="sliding-window",
             similarity_threshold=0.65,
             system_prompt="p",
-            generation_model="qwen2.5:1.5b",
+            generation_model="gpt-6-luna",
             embedding_model="other",
         )
 

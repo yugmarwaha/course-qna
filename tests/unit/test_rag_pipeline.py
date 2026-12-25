@@ -20,14 +20,16 @@ from app.common.exceptions import (
     ModelNotAvailableError,
     ServiceUnavailableError,
 )
+from app.config import settings
 from app.services import rag_clients, rag_pipeline
+from app.services.rag_clients import ChatReply
 
 PROFILE = SimpleNamespace(
     name="sliding-window",
-    embedding_model="sentence-transformers/all-MiniLM-L6-v2",
+    embedding_model="text-embedding-3-small",
     query_prefix="",
 )
-MODEL = "qwen2.5:1.5b"
+MODEL = "gpt-6-luna"
 
 
 def chunk(score: float, text: str = "Slip days: 3.", **meta) -> dict:
@@ -47,14 +49,11 @@ def chunk(score: float, text: str = "Slip days: 3.", **meta) -> dict:
 
 @pytest.fixture
 def services(monkeypatch):
-    """Fake Ollama, Infinity and ChromaDB. Returns the calls they received."""
-    state = SimpleNamespace(candidates=[], calls=[], count=10)
-
-    async def list_generation_models():
-        return [MODEL]
-
-    async def list_embedding_models():
-        return [PROFILE.embedding_model]
+    """Fake OpenAI and ChromaDB. Returns the calls they received."""
+    state = SimpleNamespace(
+        candidates=[], calls=[], count=10, reply=ChatReply("Three slip days.")
+    )
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-unit-test-key")
 
     async def embed(model, texts, *, timeout):
         state.calls.append(("embed", model, texts, timeout))
@@ -69,16 +68,9 @@ def services(monkeypatch):
 
     async def chat(model, system, user):
         state.calls.append(("chat", model, system, user))
-        return "Three slip days."
+        return state.reply
 
-    for fn in (
-        list_generation_models,
-        list_embedding_models,
-        embed,
-        count,
-        query,
-        chat,
-    ):
+    for fn in (embed, count, query, chat):
         monkeypatch.setattr(rag_clients, fn.__name__, fn)
     return state
 
@@ -97,6 +89,7 @@ async def test_match_keeps_chunks_above_threshold_and_generates(services):
     assert result.matched is True
     assert [c["similarity_score"] for c in result.chunks] == [0.8, 0.6]
     assert result.answer == "Three slip days."
+    assert result.refused is False
     assert result.top_score == 0.8
     assert set(result.metrics) == {
         "embedding_time_ms",
@@ -151,7 +144,7 @@ async def test_query_uses_profile_collection_prefix_and_top_k(services):
     result = await rag_pipeline.run_pipeline(7, prefixed, "When?", 0.5, "s", MODEL)
 
     assert result.top_score is None
-    assert ("embed", PROFILE.embedding_model, ["Query: When?"], 60.0) in services.calls
+    assert ("embed", PROFILE.embedding_model, ["Query: When?"], 15.0) in services.calls
     assert ("query", "c7-sliding-window", 4) in services.calls
 
 
@@ -185,24 +178,30 @@ async def test_unknown_generation_model_is_rejected_before_embedding(services):
     assert services.calls == []
 
 
-async def test_unreachable_infinity_comes_before_unknown_generation_model(
-    services, monkeypatch
-):
-    async def unreachable():
-        raise ServiceUnavailableError("Infinity is not reachable")
-
-    monkeypatch.setattr(rag_clients, "list_embedding_models", unreachable)
-    with pytest.raises(ServiceUnavailableError):
-        await run(model="missing:1b")
-
-
-async def test_unknown_embedding_model_is_rejected(services, monkeypatch):
-    async def no_models():
-        return []
-
-    monkeypatch.setattr(rag_clients, "list_embedding_models", no_models)
+async def test_unknown_embedding_model_is_rejected(services):
+    old = SimpleNamespace(**{**vars(PROFILE), "embedding_model": "old/model"})
     with pytest.raises(ModelNotAvailableError):
+        await rag_pipeline.run_pipeline(7, old, "When?", 0.5, "s", MODEL)
+    assert services.calls == []
+
+
+async def test_empty_key_is_rejected_after_the_model_checks(services, monkeypatch):
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
+    with pytest.raises(ModelNotAvailableError):
+        await run(model="llama9:404b")
+    with pytest.raises(ServiceUnavailableError):
         await run()
+    assert services.calls == []
+
+
+async def test_model_refusal_is_passed_on(services):
+    services.candidates = [chunk(0.8)]
+    services.reply = ChatReply("I'm sorry, I can't help with that.", refused=True)
+
+    result = await run()
+
+    assert result.refused is True
+    assert result.answer == "I'm sorry, I can't help with that."
 
 
 def test_user_message_tags_and_escaping():

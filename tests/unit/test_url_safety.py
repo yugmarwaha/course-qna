@@ -114,7 +114,7 @@ def test_fetch_rejects_user_information(resolves, development, url):
         check_fetch_url(url)
 
 
-@pytest.mark.parametrize("host", ["chromadb", "ollama", "mysql", "localhost"])
+@pytest.mark.parametrize("host", ["chromadb", "redis", "mysql", "localhost"])
 def test_fetch_rejects_host_without_a_dot(resolves, development, host):
     calls = resolves("10.0.0.5")
     with pytest.raises(UnsafeUrlError, match="dot"):
