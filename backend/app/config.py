@@ -30,9 +30,12 @@ class Settings(BaseSettings):
     ADMIN_USERNAME: str = ""
     ADMIN_PASSWORD: str = ""
 
-    # RAG services. Defaults are the Compose service addresses.
-    OLLAMA_URL: str = "http://ollama:11434"
-    INFINITY_URL: str = "http://infinity:7997"
+    # OpenAI writes the AI answers and the embeddings. The key is read from the
+    # environment only; it is never stored or logged. Empty means AI is off.
+    OPENAI_API_KEY: str = ""
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+
+    # Vector store. The default is the Compose service address.
     CHROMA_HOST: str = "chromadb"
     CHROMA_PORT: int = 8000
     RAG_TOP_K: int = 4

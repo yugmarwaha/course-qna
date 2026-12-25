@@ -19,7 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..common.dependencies import CourseMember, require_course_staff
-from ..common.exceptions import ConflictError, NotFoundError, QnaError
+from ..common.exceptions import (
+    ConflictError,
+    ModelNotAvailableError,
+    NotFoundError,
+    QnaError,
+)
 from ..common.uploads import read_upload_capped
 from ..database import get_db
 from ..models.rag import (
@@ -32,8 +37,8 @@ from ..schemas.rag import (
     AiAnswerScheduled,
     CompareRequest,
     CompareResponse,
-    EmbeddingModelsOut,
     IngestionOut,
+    ModelsOut,
     ProfileCreate,
     ProfileOut,
     ResourceCreate,
@@ -47,6 +52,8 @@ from ..services.rag_defaults import (
     BASELINE_GUARDRAIL,
     DEFAULT_GENERATION_MODEL,
     DEFAULT_SIMILARITY_THRESHOLD,
+    EMBEDDING_MODELS,
+    GENERATION_MODELS,
 )
 from ..services.rag_pipeline import run_pipeline
 from ..services.url_safety import (
@@ -95,6 +102,7 @@ async def retry_ai_answer(
         raise ConflictError("An AI answer is already being generated")
     if ai_answer_service.answers_busy():
         raise ConflictError("Too many AI answers are being generated; try again later")
+    rag_clients.require_openai_key()
 
     ai_answer_service.schedule_answer(background_tasks, course_id, question_id)
     logger.info("ai_answer_retry_scheduled", question_id=question_id)
@@ -239,14 +247,17 @@ async def _resource_out(db: AsyncSession, resource: Resource) -> ResourceOut:
     )
 
 
-# --- Embedding models and profiles ------------------------------------------
+# --- Allowed models and profiles --------------------------------------------
 
 
-@router.get(
-    "/courses/{course_id}/rag/embedding-models", response_model=EmbeddingModelsOut
-)
+@router.get("/courses/{course_id}/rag/embedding-models", response_model=ModelsOut)
 async def embedding_models(course_id: int, _: Staff):
-    return EmbeddingModelsOut(models=await rag_clients.list_embedding_models())
+    return ModelsOut(models=list(EMBEDDING_MODELS))
+
+
+@router.get("/courses/{course_id}/rag/generation-models", response_model=ModelsOut)
+async def generation_models(course_id: int, _: Staff):
+    return ModelsOut(models=list(GENERATION_MODELS))
 
 
 @router.get("/courses/{course_id}/rag/profiles", response_model=list[ProfileOut])
@@ -271,8 +282,7 @@ async def create_profile(course_id: int, body: ProfileCreate, member: Staff, db:
     if exists is not None:
         raise ConflictError(f"Profile '{body.name}' already exists")
 
-    models = await rag_clients.list_embedding_models()
-    if body.embedding_model not in models:
+    if body.embedding_model not in EMBEDDING_MODELS:
         raise _invalid(f"Unknown embedding model '{body.embedding_model}'")
 
     profile = IngestionProfile(
@@ -444,6 +454,12 @@ async def _start_sync(
     existing = {row.profile_id: row for row in resource.ingestions}
     if any(pid in existing and existing[pid].status in BUSY for pid in profile_ids):
         raise ConflictError("An ingestion is already in progress for this resource")
+    for profile in profiles:
+        if profile.embedding_model not in EMBEDDING_MODELS:
+            raise ModelNotAvailableError(
+                f"Embedding model '{profile.embedding_model}' is not available"
+            )
+    rag_clients.require_openai_key()
 
     rows = []
     for profile in profiles:
@@ -555,7 +571,7 @@ async def put_settings(course_id: int, body: SettingsIn, member: Staff, db: Db):
         )
         if owned is None:
             raise _invalid("active_profile_id is not a profile of this course")
-    if body.generation_model not in await rag_clients.list_generation_models():
+    if body.generation_model not in GENERATION_MODELS:
         raise _invalid(f"Unknown generation model '{body.generation_model}'")
 
     row = await db.get(CourseRagSettings, course_id)

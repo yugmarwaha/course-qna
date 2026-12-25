@@ -18,6 +18,7 @@ from ..common.exceptions import ConflictError, ModelNotAvailableError
 from ..config import settings
 from ..models.rag import IngestionProfile
 from . import rag_clients
+from .rag_defaults import EMBEDDING_MODELS, GENERATION_MODELS
 
 
 @dataclass
@@ -26,6 +27,8 @@ class PipelineResult:
     # Kept chunks, best first: {"id", "text", "metadata", "similarity_score"}.
     chunks: list[dict] = field(default_factory=list)
     answer: str | None = None
+    # The model itself declined to answer. /rag/compare doesn't return this field.
+    refused: bool = False
     metrics: dict = field(default_factory=dict)
     # Best score before the threshold filter; None if nothing was retrieved.
     top_score: float | None = None
@@ -83,8 +86,7 @@ def build_user_message(question: str, chunks: list[dict]) -> str:
     return f"<context>\n{tags}\n</context>\n\nQuestion: {_escape(question)}"
 
 
-# Ollama silently cuts a too-long prompt from the start, which is the guardrail.
-# num_ctx is 8192; leave room for the 512 generated tokens and the estimate's error.
+# The models accept far more. The budget limits the cost of one answer.
 MAX_PROMPT_TOKENS = 7000
 
 
@@ -124,11 +126,11 @@ async def run_pipeline(
     system_prompt: str,
     generation_model: str,
 ) -> PipelineResult:
-    """Never pulls a model and never falls back to another one.
+    """Never falls back to another model.
 
     Raises ConflictError (409) for a missing or empty collection,
-    ModelNotAvailableError (422) for a model that isn't served and
-    ServiceUnavailableError (503) for a service that isn't reachable.
+    ModelNotAvailableError (422) for a model that isn't available and
+    ServiceUnavailableError (503) for a missing key or a failed service.
     """
     t0 = psutil.cpu_times()
 
@@ -137,18 +139,16 @@ async def run_pipeline(
     if chunk_count == 0:
         raise ConflictError(f"Profile '{profile.name}' has no ingested content")
 
-    # Ask both services before any model check: an unreachable service (503)
-    # comes before a missing model (422), design doc 4.5.1.
-    generation_models = await rag_clients.list_generation_models()
-    embedding_models = await rag_clients.list_embedding_models()
-    if generation_model not in generation_models:
+    # These checks need no network, so nothing reaches OpenAI for a bad request.
+    if generation_model not in GENERATION_MODELS:
         raise ModelNotAvailableError(
-            f"Generation model '{generation_model}' is not pulled in Ollama"
+            f"Generation model '{generation_model}' is not available"
         )
-    if profile.embedding_model not in embedding_models:
+    if profile.embedding_model not in EMBEDDING_MODELS:
         raise ModelNotAvailableError(
-            f"Embedding model '{profile.embedding_model}' is not served by Infinity"
+            f"Embedding model '{profile.embedding_model}' is not available"
         )
+    rag_clients.require_openai_key()
 
     start = time.perf_counter()
     [embedding] = await rag_clients.embed(
@@ -167,19 +167,22 @@ async def run_pipeline(
     # A negative score is never kept, even at threshold 0.
     kept = [c for c in candidates if c["similarity_score"] >= max(threshold, 0.0)]
     answer = None
+    refused = False
     generation_time_ms = 0.0
     if kept:
         # A dropped chunk also leaves `chunks`, so retrieved_chunks and the
         # citations list only what the model saw.
         kept, user_message = fit_context_budget(system_prompt, question, kept)
         start = time.perf_counter()
-        answer = await rag_clients.chat(generation_model, system_prompt, user_message)
+        reply = await rag_clients.chat(generation_model, system_prompt, user_message)
         generation_time_ms = _ms_since(start)
+        answer, refused = reply.text, reply.refused
 
     return PipelineResult(
         matched=bool(kept),
         chunks=kept,
         answer=answer,
+        refused=refused,
         metrics={
             "embedding_time_ms": embedding_time_ms,
             "retrieval_time_ms": retrieval_time_ms,

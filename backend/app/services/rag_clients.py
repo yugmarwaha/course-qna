@@ -1,16 +1,20 @@
-"""Thin clients for the RAG services: Infinity (embeddings), Ollama (generation)
+"""Thin clients for the RAG services: the OpenAI API (embeddings and generation)
 and ChromaDB (vector store).
 
-Infinity and Ollama use `httpx.AsyncClient`. The ChromaDB client is synchronous,
-so every call to it runs in the threadpool (design doc 4.3.3).
+The OpenAI calls use `httpx.AsyncClient`. The ChromaDB client is synchronous, so
+every call to it runs in the threadpool (design doc 4.3.3).
 
-Unreachable services raise `ServiceUnavailableError` (503). A generation model
-that Ollama doesn't have raises `ModelNotAvailableError` (422).
+A failed service raises `ServiceUnavailableError` (503). A model that OpenAI doesn't
+have raises `ModelNotAvailableError` (422). OpenAI's own error text never goes into
+an exception, because the text of a 401 can contain part of the key.
 """
 
 from __future__ import annotations
 
+import asyncio
 import threading
+import time
+from dataclasses import dataclass
 from typing import Any
 
 import chromadb
@@ -27,48 +31,142 @@ from ..config import settings
 
 logger = structlog.get_logger()
 
-EMBED_BATCH_SIZE = 16
-INGEST_EMBED_TIMEOUT = 300.0
-QUERY_EMBED_TIMEOUT = 60.0
-CHAT_TIMEOUT = 150.0
-LIST_TIMEOUT = 10.0
+DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+EMBED_BATCH_SIZE = 64
+# The API accepts 8,192 tokens per text. Chunks are far shorter; the cut protects
+# against text without spaces, which the chunkers count as one word.
+MAX_EMBED_CHARS = 8000
+MAX_ANSWER_TOKENS = 512
+# Each limit covers one request with all its retries and waits (design doc 4.3.2).
+INGEST_EMBED_TIMEOUT = 60.0
+QUERY_EMBED_TIMEOUT = 15.0
+CHAT_TIMEOUT = 60.0
+RETRY_WAITS = (1.0, 2.0)
+
+# --- OpenAI -----------------------------------------------------------------
 
 
-def _client(base_url: str, timeout: float) -> httpx.AsyncClient:
+@dataclass(frozen=True)
+class ChatReply:
+    text: str
+    # The model declined to answer; `text` is its refusal.
+    refused: bool = False
+
+
+def require_openai_key() -> None:
+    if not settings.OPENAI_API_KEY:
+        raise ServiceUnavailableError("OPENAI_API_KEY is not set")
+
+
+def _client(timeout: float) -> httpx.AsyncClient:
     # One client per call. Tests replace this function to inject a mock transport.
-    return httpx.AsyncClient(base_url=base_url, timeout=timeout)
-
-
-async def _request(
-    service: str, base_url: str, method: str, path: str, timeout: float, **kwargs
-) -> httpx.Response:
-    try:
-        async with _client(base_url, timeout) as client:
-            response = await client.request(method, path, **kwargs)
-    except httpx.TransportError as exc:
-        logger.warning("rag_service_unreachable", service=service, error=repr(exc))
-        raise ServiceUnavailableError(f"{service} is not reachable") from exc
-    if response.status_code >= 500:
-        logger.warning(
-            "rag_service_error",
-            service=service,
-            status=response.status_code,
-            body=response.text[:500],
-        )
-        raise ServiceUnavailableError(f"{service} returned {response.status_code}")
-    return response
-
-
-# --- Infinity ---------------------------------------------------------------
-
-
-async def list_embedding_models() -> list[str]:
-    """Model IDs Infinity serves (`GET /models`)."""
-    response = await _request(
-        "Infinity", settings.INFINITY_URL, "GET", "/models", LIST_TIMEOUT
+    return httpx.AsyncClient(
+        base_url=settings.OPENAI_BASE_URL or DEFAULT_OPENAI_BASE_URL,
+        headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
+        timeout=timeout,
     )
-    response.raise_for_status()
-    return [m["id"] for m in response.json()["data"]]
+
+
+def _error_fields(response: httpx.Response) -> tuple[str, str]:
+    """`error.type` and `error.code` of an OpenAI error body; "" if missing."""
+    try:
+        error = response.json()["error"]
+        return str(error.get("type") or ""), str(error.get("code") or "")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "", ""
+
+
+def _is_spend_limit(error_type: str, code: str) -> bool:
+    """Credit or spend limits need the account owner, so a retry can't help."""
+    return (
+        "insufficient_quota" in (error_type, code)
+        or code == "credit_balance_exhausted"
+        or code.endswith(("_spend_limit_exceeded", "_usage_limit_exceeded"))
+    )
+
+
+def _retry_after(response: httpx.Response, default: float) -> float:
+    try:
+        return max(0.0, float(response.headers["Retry-After"]))
+    except (KeyError, ValueError):
+        return default
+
+
+async def _openai(path: str, body: dict, timeout: float) -> dict:
+    """POST to the OpenAI API and return the JSON reply (error table: doc 4.3.2)."""
+    require_openai_key()
+    try:
+        async with asyncio.timeout(timeout), _client(timeout) as client:
+            return await _openai_attempts(
+                client, path, body, time.monotonic() + timeout
+            )
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        logger.warning("openai_timeout", path=path, timeout=timeout)
+        raise ServiceUnavailableError("OpenAI did not answer in time") from exc
+
+
+async def _openai_attempts(
+    client: httpx.AsyncClient, path: str, body: dict, deadline: float
+) -> dict:
+    for attempt in range(len(RETRY_WAITS) + 1):
+        wait = RETRY_WAITS[attempt] if attempt < len(RETRY_WAITS) else None
+        try:
+            response = await client.post(path, json=body)
+        except httpx.TimeoutException:
+            raise
+        except httpx.TransportError as exc:
+            logger.warning("openai_unreachable", path=path, error=type(exc).__name__)
+            failure = ServiceUnavailableError("OpenAI is not reachable")
+        else:
+            if response.status_code == 200:
+                return _json_object(response, path)
+            failure, retry = _failure(response, path, body.get("model"))
+            if not retry:
+                raise failure
+            if wait is not None:
+                wait = _retry_after(response, wait)
+        if wait is None or time.monotonic() + wait >= deadline:
+            raise failure
+        await asyncio.sleep(wait)
+    raise AssertionError("unreachable")
+
+
+def _json_object(response: httpx.Response, path: str) -> dict:
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        logger.warning("openai_bad_reply", path=path)
+        raise ServiceUnavailableError("OpenAI sent an invalid reply")
+    return data
+
+
+def _failure(
+    response: httpx.Response, path: str, model: object
+) -> tuple[Exception, bool]:
+    """The exception for an error reply, and whether a retry can help."""
+    status = response.status_code
+    error_type, code = _error_fields(response)
+    logger.warning(
+        "openai_error",
+        path=path,
+        status=status,
+        error_type=error_type,
+        code=code,
+        request_id=response.headers.get("x-request-id"),
+    )
+    if status == 429:
+        if _is_spend_limit(error_type, code):
+            return ServiceUnavailableError(
+                "OpenAI credit or spend limit reached"
+            ), False
+        return ServiceUnavailableError("OpenAI rate limit reached"), True
+    if status in (401, 403):
+        return ServiceUnavailableError("OpenAI rejected the API key"), False
+    if status == 404:
+        return ModelNotAvailableError(f"OpenAI has no model '{model}'"), False
+    return ServiceUnavailableError(f"OpenAI returned {status}"), status >= 500
 
 
 async def embed(
@@ -76,73 +174,53 @@ async def embed(
 ) -> list[list[float]]:
     """Embed `texts` with `model`, in batches of EMBED_BATCH_SIZE, in input order.
 
-    Use `timeout=QUERY_EMBED_TIMEOUT` for a single query text.
+    `timeout` is the total time for each batch. Use `timeout=QUERY_EMBED_TIMEOUT` for
+    a single query text.
     """
     vectors: list[list[float]] = []
     for start in range(0, len(texts), EMBED_BATCH_SIZE):
-        batch = texts[start : start + EMBED_BATCH_SIZE]
-        response = await _request(
-            "Infinity",
-            settings.INFINITY_URL,
-            "POST",
+        batch = [t[:MAX_EMBED_CHARS] for t in texts[start : start + EMBED_BATCH_SIZE]]
+        reply = await _openai(
             "/embeddings",
+            {"model": model, "input": batch, "encoding_format": "float"},
             timeout,
-            json={"model": model, "input": batch},
         )
-        if response.status_code in (400, 404, 422):
-            raise ModelNotAvailableError(
-                f"Infinity rejected embedding model '{model}': {response.text[:200]}"
-            )
-        response.raise_for_status()
-        data = sorted(response.json()["data"], key=lambda d: d["index"])
-        vectors.extend(d["embedding"] for d in data)
+        try:
+            data = sorted(reply["data"], key=lambda d: d["index"])
+            batch_vectors = [d["embedding"] for d in data]
+        except (KeyError, TypeError) as exc:
+            raise ServiceUnavailableError("OpenAI sent an invalid reply") from exc
+        if len(batch_vectors) != len(batch):
+            raise ServiceUnavailableError("OpenAI sent an invalid reply")
+        vectors.extend(batch_vectors)
     return vectors
 
 
-# --- Ollama -----------------------------------------------------------------
-
-
-async def list_generation_models() -> list[str]:
-    """Model tags pulled into Ollama (`GET /api/tags`), e.g. `qwen2.5:1.5b`."""
-    response = await _request(
-        "Ollama", settings.OLLAMA_URL, "GET", "/api/tags", LIST_TIMEOUT
-    )
-    response.raise_for_status()
-    return [m["name"] for m in response.json()["models"]]
-
-
-async def chat(model: str, system: str, user: str) -> str:
-    """One non-streaming chat turn. Returns the reply text, trimmed.
-
-    Never pulls a model: a model Ollama doesn't have raises ModelNotAvailableError.
-    """
-    response = await _request(
-        "Ollama",
-        settings.OLLAMA_URL,
-        "POST",
-        "/api/chat",
-        CHAT_TIMEOUT,
-        json={
+async def chat(model: str, system: str, user: str) -> ChatReply:
+    """One non-streaming chat turn. Returns the reply text, trimmed."""
+    reply = await _openai(
+        "/chat/completions",
+        {
             "model": model,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-            "stream": False,
-            # Ollama silently cuts an over-long prompt from the start, where the
-            # guardrail is, so the context size is set explicitly (doc 4.3.2).
-            "options": {
-                "temperature": 0,
-                "seed": 42,
-                "num_ctx": 8192,
-                "num_predict": 512,
-            },
+            # Reasoning tokens count toward max_completion_tokens, so the default
+            # effort could use them all and return an empty answer.
+            "reasoning_effort": "none",
+            "max_completion_tokens": MAX_ANSWER_TOKENS,
+            "store": False,
         },
+        CHAT_TIMEOUT,
     )
-    if response.status_code == 404:
-        raise ModelNotAvailableError(f"Ollama has no model '{model}'")
-    response.raise_for_status()
-    return response.json()["message"]["content"].strip()
+    try:
+        message = reply["choices"][0]["message"]
+        refusal = message.get("refusal")
+        text = refusal if refusal is not None else message.get("content") or ""
+        return ChatReply(text=text.strip(), refused=refusal is not None)
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ServiceUnavailableError("OpenAI sent an invalid reply") from exc
 
 
 # --- ChromaDB ---------------------------------------------------------------

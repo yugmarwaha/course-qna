@@ -73,7 +73,7 @@ class ProfileCreate(BaseModel):
     chunking: ChunkingConfig
 
 
-class EmbeddingModelsOut(BaseModel):
+class ModelsOut(BaseModel):
     models: list[str]
 
 

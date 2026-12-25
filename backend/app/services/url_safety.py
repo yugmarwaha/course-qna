@@ -1,6 +1,6 @@
 """URL checks for staff-entered resource URLs (design doc 4.6.3).
 
-The backend can reach internal services (`chromadb`, `ollama`, `mysql`, ...), so a URL
+The backend can reach internal services (`chromadb`, `mysql`, `redis`, ...), so a URL
 that staff enter must not point at them. Both checks are blocking (they resolve the
 host). Call them in the threadpool from async code.
 

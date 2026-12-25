@@ -45,7 +45,7 @@ class PayloadTooLargeError(QnaError):
 
 
 class ModelNotAvailableError(QnaError):
-    """A generation or embedding model is not served (never pulled, or removed)."""
+    """A generation or embedding model is not in the allowed list, or OpenAI lacks it."""
 
     def __init__(self, message: str = "Model not available"):
         super().__init__(
@@ -54,7 +54,7 @@ class ModelNotAvailableError(QnaError):
 
 
 class ServiceUnavailableError(QnaError):
-    """Ollama, Infinity or ChromaDB is unreachable or still starting."""
+    """OpenAI or ChromaDB failed, or OPENAI_API_KEY is not set."""
 
     def __init__(self, message: str = "Service unavailable"):
         super().__init__(

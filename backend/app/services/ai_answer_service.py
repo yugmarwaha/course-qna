@@ -31,8 +31,7 @@ MAX_QUERY_CHARS = 2000
 # works with one uvicorn worker (design doc 4.8). The row lock in
 # qa_service.create_ai_post still allows only one AI post if two tasks run.
 ANSWERS_IN_FLIGHT: set[int] = set()
-# Ollama serves one chat at a time (OLLAMA_NUM_PARALLEL=1) and the 150 s chat
-# timeout includes the wait in its queue, so keep that queue short.
+# Limits how fast a burst of questions can spend money at OpenAI.
 MAX_ANSWERS_IN_FLIGHT = 4
 
 REFUSAL_PHRASES = (
@@ -138,7 +137,7 @@ async def answer_question_task(course_id: int, question_id: int) -> None:
         if not result.matched:
             log.info("ai_answer_no_match", top_score=top_score, profile=profile.name)
             return
-        if is_refusal(result.answer or ""):
+        if result.refused or not result.answer or is_refusal(result.answer):
             log.info(
                 "ai_answer_skipped_refusal", top_score=top_score, answer=result.answer
             )
