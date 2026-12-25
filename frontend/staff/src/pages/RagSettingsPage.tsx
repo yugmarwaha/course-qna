@@ -20,7 +20,7 @@ const DEFAULT_WINDOW: ChunkingConfig = { method: 'sliding_window', chunk_size: 1
 const DEFAULT_SEMANTIC: ChunkingConfig = {
   method: 'semantic',
   unit: 'sentence',
-  similarity_threshold: 0.6,
+  similarity_threshold: 0.45,
   max_size: 180,
   fallback: { chunk_size: 120, chunk_overlap: 20 },
 };
@@ -129,6 +129,8 @@ export default function RagSettingsPage() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [models, setModels] = useState<string[]>([]);
   const [modelsError, setModelsError] = useState('');
+  const [generationModels, setGenerationModels] = useState<string[]>([]);
+  const [generationModelsError, setGenerationModelsError] = useState('');
   const [settings, setSettings] = useState<RagSettings | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -167,6 +169,15 @@ export default function RagSettingsPage() {
         })
         .catch((err) =>
           setModelsError(err instanceof Error ? err.message : 'Embedding models unavailable')
+        );
+      api
+        .get<{ models: string[] }>(`/courses/${courseId}/rag/generation-models`)
+        .then((r) => {
+          setGenerationModels(r.models);
+          setGenerationModelsError('');
+        })
+        .catch((err) =>
+          setGenerationModelsError(err instanceof Error ? err.message : 'Generation models unavailable')
         );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -289,12 +300,27 @@ export default function RagSettingsPage() {
                 </label>
                 <label className="block text-sm font-semibold text-fg-secondary">
                   Generation model
-                  <Input
+                  <select
                     value={settings.generation_model}
                     onChange={(e) => setSettings({ ...settings, generation_model: e.target.value })}
                     required
-                    className="mt-1 font-normal"
-                  />
+                    className={`${selectClass} mt-1 font-normal`}
+                  >
+                    {!generationModels.includes(settings.generation_model) && (
+                      <option value={settings.generation_model}>
+                        {settings.generation_model}
+                        {generationModels.length > 0 && ' (no longer available)'}
+                      </option>
+                    )}
+                    {generationModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                  {generationModelsError && (
+                    <span className="mt-1 block text-danger-text">{generationModelsError}</span>
+                  )}
                 </label>
               </div>
 
