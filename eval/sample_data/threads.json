@@ -1,0 +1,144 @@
+{
+  "description": "Invented Q&A threads for the seeded Web Application Development course. Each thread has one staff answer. Every name and event is fictional.",
+  "categories": [
+    [
+      "Weather Dashboard",
+      "The first assignment: proxy, cache, forecast page."
+    ],
+    [
+      "Chat Server",
+      "The second assignment: WebSockets, Redis, PostgreSQL."
+    ],
+    [
+      "Exams & Scoring",
+      "Quizzes, the final exam, scores and regrades."
+    ]
+  ],
+  "threads": [
+    {
+      "title": "My forecast chart is empty but the API returns data",
+      "body": "The network tab shows five days of data, but the chart draws nothing until I resize the window.",
+      "categories": [
+        "Weather Dashboard"
+      ],
+      "answer": "The chart measures its container before the container has a width. Draw it after the first layout, or observe the container with a ResizeObserver. A fixed width hides the problem but fails the 360 pixel check.",
+      "accepted": true,
+      "closed": false
+    },
+    {
+      "title": "We used all 1,000 provider calls today. Are we blocked?",
+      "body": "Our proxy returns PROVIDER_ERROR for every city since noon. I think we used the daily limit.",
+      "categories": [
+        "Weather Dashboard"
+      ],
+      "answer": "Yes, until midnight UTC, when the limit resets. We cannot raise it for one group. Set WEATHER_MOCK=1 and continue with the fixed data. Then check your cache: a group with a working cache normally uses fewer than 200 calls per day.",
+      "accepted": true,
+      "closed": true
+    },
+    {
+      "title": "Does the cache key need to ignore upper and lower case?",
+      "body": "'paris' and 'Paris' make two provider calls. Is that part of the cache bug?",
+      "categories": [
+        "Weather Dashboard"
+      ],
+      "answer": "It is not part of the required fix, but it is a good improvement. Trim the city and change it to lower case before you build the key. Keep the original text for the display.",
+      "accepted": true,
+      "closed": false
+    },
+    {
+      "title": "Can one group member present the check-in meeting alone?",
+      "body": "Two of us have a job interview during our week 8 slot.",
+      "categories": [
+        "Project Logistics",
+        "Chat Server"
+      ],
+      "answer": "No, all three members must be there, because we ask each person about their own part. Swap the slot with another group and write both group names in a reply to the sign-up post. If no group can swap, ask for an evening slot with Tomas.",
+      "accepted": true,
+      "closed": true
+    },
+    {
+      "title": "Presence shows users online after they close the laptop",
+      "body": "A user closes the lid and stays in the online list for more than a minute. Is this a bug in our code?",
+      "categories": [
+        "Chat Server"
+      ],
+      "answer": "No. A sleeping laptop sends no leave message, so the server waits for the presence key to expire after 75 seconds. It is a bug only if the user is still online after that. In that case, check that you renew the key on each pong and not on a timer in the server.",
+      "accepted": true,
+      "closed": false
+    },
+    {
+      "title": "Should message ids be UUIDs or numbers?",
+      "body": "The protocol says that messages arrive in id order. Our ids are random UUIDs, so they have no order.",
+      "categories": [
+        "Chat Server",
+        "Databases"
+      ],
+      "answer": "Use a bigint identity column. The resume message asks for everything after lastMessageId, and that needs ids that grow. Random UUIDs cannot do this. UUID version 7 would also work, but the test client expects numbers.",
+      "accepted": true,
+      "closed": true
+    },
+    {
+      "title": "How do I test a reconnect without waiting?",
+      "body": "Our reconnect test takes 30 seconds because it waits for the real delay.",
+      "categories": [
+        "Chat Server"
+      ],
+      "answer": "Pass the delay function into the client as a parameter, and give the test a function that returns 0. Vitest fake timers also work, but they do not control the timers inside the ws package, so the first way is easier.",
+      "accepted": true,
+      "closed": false
+    },
+    {
+      "title": "I was ill on quiz day. Is there a makeup quiz?",
+      "body": "I had a fever on Thursday and missed the week 5 quiz. I have a doctor's note.",
+      "categories": [
+        "Exams & Scoring"
+      ],
+      "answer": "There are no makeup quizzes, also not with a note. The missed quiz counts as one of your two dropped scores. If illness makes you miss more than two quizzes, email Dr. Ellery.",
+      "accepted": true,
+      "closed": true
+    },
+    {
+      "title": "Is the practice exam similar to the real one?",
+      "body": "Are the questions on the practice exam close to the real final in length and difficulty?",
+      "categories": [
+        "Exams & Scoring"
+      ],
+      "answer": "The format and the length are the same. The design question on the practice exam is a little harder than the real one. We post the solutions after the review session, not before it.",
+      "accepted": true,
+      "closed": false
+    },
+    {
+      "title": "Our group member dropped the course. Do we get less work?",
+      "body": "We are now two people for the Chat Server.",
+      "categories": [
+        "Project Logistics",
+        "Chat Server"
+      ],
+      "answer": "Tell a teaching assistant this week. A group of two does not need to build presence, and everything else stays the same. We do not add a new member to a group after week 6.",
+      "accepted": true,
+      "closed": true
+    },
+    {
+      "title": "Can I use Bun instead of Node.js?",
+      "body": "Bun starts much faster on my machine. May our group use it for the Chat Server?",
+      "categories": [
+        "Environment Setup",
+        "Chat Server"
+      ],
+      "answer": "You may use it on your own computer. CI and the scoring scripts use Node.js 22, so the project must build and pass there. We do not help with problems that happen only in Bun.",
+      "accepted": false,
+      "closed": true
+    },
+    {
+      "title": "Lab computers have no Docker. What should I do?",
+      "body": "The computers in the Alder Hall lab do not have Docker Desktop.",
+      "categories": [
+        "Docker & Containers",
+        "Environment Setup"
+      ],
+      "answer": "Bring your own laptop, or borrow one from the library for the term. The library laptops have Docker installed. The lab computers will not get it this term.",
+      "accepted": true,
+      "closed": false
+    }
+  ]
+}
