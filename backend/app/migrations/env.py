@@ -17,7 +17,7 @@ from app.models import (  # noqa: F401
     User,
     UserCourseAccess,
 )
-from app.database import Base
+from app.database import Base, mysql_connect_args
 
 config = context.config
 
@@ -54,6 +54,7 @@ async def run_async_migrations() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=mysql_connect_args(),
     )
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

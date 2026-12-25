@@ -1373,8 +1373,6 @@ field. Two alternative system prompts. `gpt-6.1-terra` as the other generation m
 
 ## 6. Open items
 
-- **`asyncmy` is pinned below 0.3.** Version 0.3 refuses a MySQL 8 password login without TLS. Remove
-  the pin when the MySQL connection uses TLS.
 - **GitHub repositories.** Cloning works only from `GITLAB_HOST`. The way around it is a zip upload. Its
   citations then link to the file, without a line range. GitHub support needs its own token setting,
   URL check and link rules, and is not part of the migration.
@@ -1481,7 +1479,8 @@ migration plan and the older text. The main changes:
 - `type-tailored` got much smaller limits. With the first values it made exactly the same 134 chunks as
   `sliding-window`, so the chunking comparison measured nothing. The runbook check now looks for that
   (4.4.3, 4.10).
-- `asyncmy` is pinned below 0.3, because a fresh image could not log in to MySQL (section 6).
+- The backend and Alembic connect to MySQL with TLS, because `asyncmy` 0.3 refuses a password login
+  without it. The certificate is not checked, because MySQL signs its own (`backend/app/database.py`).
 - The integration tests that sync Q&A history also need the `rag_course` fixture, so they skip without a
   key (4.9).
 - The refusal rule also recognizes "the provided information doesn't say …" (4.2.4). The old phrases

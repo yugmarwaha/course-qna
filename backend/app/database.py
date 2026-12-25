@@ -1,3 +1,5 @@
+import ssl
+
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -7,8 +9,23 @@ from sqlalchemy.orm import DeclarativeBase
 
 from .config import settings
 
+
+
+def mysql_connect_args() -> dict:
+    """Encrypt the MySQL connection. MySQL 8 needs this for a password login.
+
+    MySQL generates its own self-signed certificate, so there is no authority to check it
+    against. Verify the certificate here if the database ever leaves the private network.
+    """
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return {"ssl": context}
+
+
 engine = create_async_engine(
     settings.DATABASE_URL,
+    connect_args=mysql_connect_args(),
     echo=settings.is_development,
     pool_pre_ping=True,
     pool_recycle=3600,
