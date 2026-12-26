@@ -57,6 +57,9 @@ the course), `update_category`, `delete_category`.
 **Questions:**
 - `list_questions` — newest first; optional filters by `category_id`,
   `status`, and a text search `q` (SQL `LIKE` on title and body).
+  The board counts posts and checks acceptance in SQL with a left join.
+  Empty threads remain visible. Question ID breaks timestamp ties. Only
+  the detail view loads replies and their authors.
 - `create_question` — checks every `category_id` belongs to the course (404
   listing the unknown ones), then creates the question and its category links.
 

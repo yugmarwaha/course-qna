@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import structlog
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -46,7 +46,7 @@ def serialize_post(post: Post) -> dict:
     }
 
 
-def serialize_question_summary(question: Question) -> dict:
+def serialize_question_summary(question: Question, count: int, accepted: bool) -> dict:
     return {
         "id": question.id,
         "course_id": question.course_id,
@@ -54,8 +54,8 @@ def serialize_question_summary(question: Question) -> dict:
         "status": question.status,
         "author": author_summary(question.author),
         "categories": [link.category for link in question.category_links],
-        "post_count": len(question.posts),
-        "has_accepted_answer": any(p.is_accepted for p in question.posts),
+        "post_count": count,
+        "has_accepted_answer": accepted,
         "created_at": question.created_at,
         "updated_at": question.updated_at,
     }
@@ -183,12 +183,19 @@ async def list_questions(
     category_id: int | None = None,
     status: str | None = None,
     q: str | None = None,
-) -> list[Question]:
+) -> list[dict]:
+    # A category filter joins at most one link per question. Load the full
+    # category list separately so neither the counts nor the tags change.
     query = (
-        select(Question)
-        .options(*_question_load_options())
+        select(Question, func.count(Post.id), func.max(Post.is_accepted))
+        .outerjoin(Post)
+        .options(
+            selectinload(Question.author),
+            selectinload(Question.category_links).selectinload(QuestionCategory.category),
+        )
+        .group_by(Question.id)
         .where(Question.course_id == course_id)
-        .order_by(Question.created_at.desc())
+        .order_by(Question.created_at.desc(), Question.id.desc())
     )
     if category_id is not None:
         query = query.join(QuestionCategory).where(
@@ -201,7 +208,10 @@ async def list_questions(
         query = query.where(or_(Question.title.like(like), Question.body.like(like)))
 
     result = await db.execute(query)
-    return list(result.unique().scalars().all())
+    return [
+        serialize_question_summary(question, count, bool(accepted))
+        for question, count, accepted in result
+    ]
 
 
 async def get_question(db: AsyncSession, course_id: int, question_id: int) -> Question:

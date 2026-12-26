@@ -144,8 +144,7 @@ async def list_questions(
         None, max_length=200, description="Keyword search over title/body"
     ),
 ) -> list:
-    questions = await qa_service.list_questions(db, course_id, category_id, status, q)
-    return [qa_service.serialize_question_summary(question) for question in questions]
+    return await qa_service.list_questions(db, course_id, category_id, status, q)
 
 
 @router.post(
