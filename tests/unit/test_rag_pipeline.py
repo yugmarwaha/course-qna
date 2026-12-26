@@ -268,3 +268,29 @@ async def test_variants_share_only_raw_retrieval_within_one_request(services):
     assert [c[1] for c in services.calls if c[0] == "query"] == [
         "c7-sliding-window", "c7-sliding-window", "c8-sliding-window"
     ]
+
+
+async def test_batch_bounds_generation_and_keeps_request_order(services, monkeypatch):
+    import asyncio
+    from app.schemas.rag import CompareVariant
+
+    services.candidates = [chunk(0.8)]
+    active = peak = 0
+
+    async def chat(model, prompt, message):
+        nonlocal active, peak
+        active += 1
+        peak = max(active, peak)
+        if int(prompt) % 2 == 0:
+            await asyncio.sleep(0)
+        active -= 1
+        return ChatReply(prompt)
+
+    monkeypatch.setattr(rag_clients, "chat", chat)
+    variants = [
+        CompareVariant(similarity_threshold=0.4, system_prompt=str(i), generation_model=MODEL)
+        for i in range(7)
+    ]
+    results = await rag_pipeline.run_variants(7, PROFILE, "Q", variants)
+    assert peak == 2 and active == 0
+    assert [r.answer for r in results] == [str(i) for i in range(7)]

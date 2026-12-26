@@ -1,8 +1,8 @@
 # RAG Evaluation Kit
 
 Tools to measure the RAG auto-responder and to compare RAG configurations against each other.
-The harness drives the staff dry-run endpoint `POST /api/courses/{course_id}/rag/compare`, which
-runs the full pipeline and writes no posts.
+The harness uses the staff comparison endpoints `/rag/compare` and `/rag/compare-batch`.
+Both run the pipeline without writing posts.
 
 ## What's here
 
@@ -74,7 +74,7 @@ an OpenAI key.
 The harness groups up to seven variants of one question and profile into
 a staff-only `compare-batch` request. Each request reads the current course
 index once. It applies thresholds and prompt budgets separately and generates
-each matched answer independently. Embedding and lookup times describe the
+each matched answer independently. Embedding time, lookup time and host CPU describe the
 same shared work in each row. Individual wall times are null for those rows.
 Set `HARNESS_INDEPENDENT=1` to time every configuration separately. Both modes
 use paid services when pointed at an enabled server.

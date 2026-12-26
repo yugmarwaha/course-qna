@@ -1,13 +1,14 @@
 """The RAG pipeline (design doc 4.5.2): embed the question, retrieve chunks,
 filter by threshold, build the prompt, generate the answer.
 
-`run_pipeline` is the one function both the auto-answer task and
-`/rag/compare` call, so the harness measures exactly what production does.
+Auto-answer and staff comparisons use the same retrieval and generation logic.
+Only variants of one comparison request can share candidates.
 It touches no database: the caller passes the profile in.
 """
 
 from __future__ import annotations
 
+import asyncio
 import html
 import time
 from dataclasses import dataclass, field
@@ -171,16 +172,27 @@ async def run_variants(
     )
     retrieval_time_ms = _ms_since(start)
 
+    # Seven serial chat timeouts could exceed the proxy's 300-second limit.
+    # Keep at most two calls in flight and finish each pair before starting more.
     results = []
-    for variant in variants:
-        result = await _generate(question, candidates, variant)
+    for start in range(0, len(variants), 2):
+        pair = variants[start:start + 2]
+        replies = await asyncio.gather(
+            *(_generate(question, candidates, variant) for variant in pair),
+            return_exceptions=True,
+        )
+        for reply in replies:
+            if isinstance(reply, BaseException):
+                raise reply
+            results.append(reply)
+
+    cpu = cpu_percent_between(t0, psutil.cpu_times())
+    for result in results:
         result.metrics.update(
             embedding_time_ms=embedding_time_ms,
             retrieval_time_ms=retrieval_time_ms,
-            cpu_percent=cpu_percent_between(t0, psutil.cpu_times()),
+            cpu_percent=cpu,
         )
-        results.append(result)
-        t0 = psutil.cpu_times()
     return results
 
 

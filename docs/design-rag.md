@@ -43,8 +43,8 @@ Axes 1 and 2 are ingestion-time (choose a different `ingestion_profile`); axes 3
 per-request fields.
 
 **The harness.** `eval/compare_harness.py` reads
-`eval/configs.json`, calls `/rag/compare` once per ground-truth question per configuration with a
-180 s timeout, and writes a report. `eval/configs.json` has the shape
+`eval/configs.json`, groups variants by question and profile, and writes a report.
+Set `HARNESS_INDEPENDENT=1` for separate timing requests. `eval/configs.json` has the shape
 `{"course_id": int, "baseline": {ingestion_profile, similarity_threshold, system_prompt,
 generation_model}, "comparisons": [{"dimension", "label", <exactly one of the four baseline
 fields>}]}`. `eval/ground_truth.json` holds 28 questions, `q01`–`q28`. 25 of them have an
@@ -101,11 +101,11 @@ Student posts question ──► POST /questions (commit) ──► answer task 
                                                   ▼
                                     new Post(author_role=AI, kind=ANSWER, citations=[...])
 
-Harness ──► POST /rag/compare ──► run_pipeline(...) ──► JSON response, nothing persisted
+Harness ──► POST /rag/compare[-batch] ──► run_variants(...) ──► JSON response, nothing persisted
 ```
 
-`run_pipeline` is one function. The auto-answer and `/rag/compare` both call it, so the
-harness measures exactly what production does.
+`run_pipeline` calls `run_variants` with a single configuration for automatic answers.
+Staff comparisons use the same function with one or more configurations.
 
 ### 2.2 Main decisions
 
@@ -467,7 +467,7 @@ information`, `not enough information`, `cannot answer`, `can't answer`, `i don'
 `no information`, `can't determine`, `cannot determine`, `can't tell`, `cannot tell`. A first sentence that
 says that the source lacks the answer is a refusal too: a noun such as `context`, `information`, `syllabus`
 or `schedule`, then `doesn't` or `does not`, then a verb about content such as `say`, `include` or `specify`.
-"The syllabus doesn't allow late work" is an answer, because `allow` is not such a verb. On 2026-12-25 the
+"The syllabus doesn't allow late work" is an answer, because `allow` is not such a verb. Short statements such as “The fee is not given” and “The guide is silent on fees” also count as refusals. On 2026-12-25 the
 rule recognized 54 of 56 real refusals of the two allowed models, and none of 168 real answers. The rule
 depends on the wording of the models, so **check it again when you change `GENERATION_MODELS`**. `/rag/compare` never applies this rule. It always returns the answer.
 
@@ -594,7 +594,7 @@ the wait is longer than the time that is left, fail at once. Log the status, `er
 `x-request-id` header. Never log the request headers or the prompt. Don't put OpenAI's own error text
 into a response, because a 401 text can contain part of the key.
 
-The longest `/rag/compare` call is about 15 s + 60 s, well under the harness's 180 s.
+The harness allows 290 s for the proxy's 300 s read timeout. A batch can spend up to 15 s embedding and four rounds of 60 s generating, plus database and retrieval time.
 
 #### 4.3.3 Blocking work and the threadpool
 
@@ -805,6 +805,15 @@ transaction (`await db.rollback()`) before it calls the RAG services. It never c
 `Question` or `Post` row and never writes to ChromaDB. It never falls back to another
 model.
 
+**Batched comparison.** Staff can send one `question`, one `ingestion_profile` and
+one to seven `variants` to `POST /api/courses/{course_id}/rag/compare-batch`.
+Each variant supplies a threshold, system prompt and generation model using
+the single-request field names. The response array preserves input order.
+The request shares steps 1–4 below, then processes up to two generations at
+a time. A failed pair stops the batch. Embedding, lookup and host CPU metrics
+describe shared work. Generation time belongs to the individual variant.
+No retrieved text or vectors are cached across requests.
+
 #### 4.5.2 `run_pipeline`
 
 `run_pipeline(course_id, profile, question, threshold, system_prompt, generation_model) ->
@@ -1001,12 +1010,13 @@ one-factor-at-a-time comparison needs.
    (it is the same in every profile). If a resource that is not Q&A gives no units, mark every
    row `FAILED` (`No text found`) and stop.
 4. For each profile, in order. A failure in one profile does not stop the others:
-   1. Run the profile's fallback chunker on each unit (4.4.2) and build each chunk's metadata,
-      including the fragment anchors for web pages (4.1.4). More than 5000 chunks
-      makes this profile `FAILED` (`Too many chunks`).
-   2. Embed the chunks through OpenAI, 64 per request, one request after the other. One request that still fails after its retries fails this profile.
-   3. In ChromaDB: list the resource's old IDs (`get(where={"resource_id": id}, include=[])`),
-      `upsert` the new chunks in batches of at most `client.get_max_batch_size()` (IDs are
+   1. Read IDs and metadata for this resource in this profile's collection. For semantic
+      splitting, skip a complete unchanged source when every stored fingerprint and count
+      matches. Otherwise build chunks and citation metadata as in 4.4.2, up to 5000 chunks.
+   2. Compare stored chunk hashes against the embedding model, input and rendered text.
+      Embed new or changed chunks in batches of 64 before writing. Rows without a hash
+      get one full refresh. Citation-only changes use a metadata update.
+   3. In ChromaDB, `upsert` the changed chunks in server-sized batches (IDs are
       deterministic, 4.1.2), then `delete(ids=old − new)`. The old chunks stay until the new ones
       are written, so a failure midway never leaves the resource empty. If there are no chunks
       (e.g. no Q&A thread qualifies yet), skip the upsert (ChromaDB rejects an empty list), delete
