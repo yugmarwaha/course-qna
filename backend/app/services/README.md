@@ -224,3 +224,13 @@ Q&A threads (`qa_threads.py`) make one chunk each, `qa:{question_id}`.
 - Because services don't commit, a long-running step inside a request (e.g. a
   slow external call) holds the request's database transaction open until it
   finishes.
+
+### Incremental refresh
+
+Each sync reads metadata for one resource from its course/profile collection.
+Legacy rows are refreshed once. A changed embedding model, embedding input or
+rendered document triggers an upsert. Citation-only changes update metadata
+without embedding. Complete unchanged semantic sources also skip sentence
+splitting. Bump the fingerprint versions when changing preprocessing rules.
+Embedding finishes before writes and stale IDs are removed last. Partial writes
+can still occur, so retries inspect the stored rows again.

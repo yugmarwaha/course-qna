@@ -7,9 +7,11 @@ once and ingests it into each selected profile, one after the other.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import shutil
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlsplit
@@ -270,24 +272,65 @@ class IngestionError(Exception):
     """A failure with a message that is safe to store."""
 
 
+def _digest(*values: object) -> str:
+    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+
+
+async def _sync_profile(
+    resource: Resource, profile: IngestionProfile, source: Source | None
+) -> int:
+    old = await rag_clients.resource_metadata(profile.collection_name, resource.id)
+    if source is None:
+        chunks = await _qa_chunks(resource)
+    else:
+        # Semantic splitting can itself call the embedding service. Only skip it
+        # when the entire previous import is present, including every batch.
+        semantic = any(profile.chunking[f.kind]["method"] == "semantic" for f in source.files)
+        if semantic:
+            fingerprint = _digest(
+                "semantic-v1", resource.course_id, resource.id, resource.origin,
+                profile.id, profile.embedding_model, profile.chunking, asdict(source),
+            )
+            if old and all(
+                m.get("source_hash") == fingerprint and m.get("source_count") == len(old)
+                for m in old.values()
+            ):
+                return len(old)
+        chunks = await build_chunks(source, profile, resource)
+        if semantic:
+            for chunk in chunks:
+                chunk.metadata.update(source_hash=fingerprint, source_count=len(chunks))
+    await _write_chunks(profile, chunks, old)
+    return len(chunks)
+
+
 async def _write_chunks(
-    profile: IngestionProfile, resource_id: int, chunks: list[BuiltChunk]
+    profile: IngestionProfile, chunks: list[BuiltChunk], old: dict[str, dict]
 ) -> None:
-    """Embed the chunks, upsert them, then delete the stale IDs (design 4.6.4 step 4)."""
+    """Reconcile by ID within one resource and collection. Delete stale IDs last."""
     name = profile.collection_name
-    vectors = await rag_clients.embed(
-        profile.embedding_model, [c.embed_text for c in chunks]
-    )
-    old_ids = await rag_clients.list_ids_where(name, {"resource_id": resource_id})
-    if chunks:  # ChromaDB rejects an empty upsert
+    changed = []
+    metadata_only = {}
+    for chunk in chunks:
+        # Include the rendered document because an accepted answer can change
+        # without changing the historical question used for embedding.
+        digest = _digest("chunk-v1", profile.embedding_model, chunk.embed_text, chunk.text)
+        chunk.metadata["chunk_hash"] = digest
+        previous = old.get(chunk.id, {})
+        if previous.get("chunk_hash") != digest:
+            changed.append(chunk)
+        elif previous != chunk.metadata:
+            metadata_only[chunk.id] = chunk.metadata
+
+    if changed:
+        vectors = await rag_clients.embed(profile.embedding_model, [c.embed_text for c in changed])
         await rag_clients.upsert_chunks(
-            name,
-            [c.id for c in chunks],
-            vectors,
-            [c.text for c in chunks],
-            [c.metadata for c in chunks],
+            name, [c.id for c in changed], vectors,
+            [c.text for c in changed], [c.metadata for c in changed],
         )
-    stale = sorted(set(old_ids) - {c.id for c in chunks})
+    if metadata_only:
+        await rag_clients.refresh_metadata(name, metadata_only)
+    stale = sorted(set(old) - {c.id for c in chunks})
     if stale:
         await rag_clients.delete_ids(name, stale)
 
@@ -419,17 +462,12 @@ async def _run(resource_id: int, profile_ids: list[int]) -> None:
 
     for profile in profiles:
         try:
-            if is_qa:
-                chunks = await _qa_chunks(resource)
-            else:
-                assert source is not None
-                chunks = await build_chunks(source, profile, resource)
-            await _write_chunks(profile, resource_id, chunks)
+            count = await _sync_profile(resource, profile, source)
             await _update_rows(
                 resource_id,
                 [profile.id],
                 status="SUCCEEDED",
-                chunk_count=len(chunks),
+                chunk_count=count,
                 commit_sha=source.commit_sha if source else None,
                 error="; ".join(source.notes)[:MAX_ERROR_CHARS]
                 if source and source.notes

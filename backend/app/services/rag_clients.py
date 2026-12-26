@@ -327,16 +327,28 @@ async def add_chunks(
     await run_in_threadpool(_call_chroma, run)
 
 
-async def list_ids_where(name: str, where: dict) -> list[str]:
-    """IDs of the chunks that match `where`. A missing collection returns []."""
-
-    def run(client: ClientAPI) -> list[str]:
-        collection = _get_collection(client, name)
-        if collection is None:
-            return []
-        return collection.get(where=where, include=[])["ids"]
+async def resource_metadata(name: str, resource_id: int) -> dict[str, dict]:
+    """Read fingerprints from the actual index, including partially written imports."""
+    def run(client: ClientAPI) -> dict[str, dict]:
+        rows = client.get_collection(name).get(
+            where={"resource_id": resource_id}, include=["metadatas"]
+        )
+        return dict(zip(rows["ids"], rows["metadatas"], strict=True))
 
     return await run_in_threadpool(_call_chroma, run)
+
+
+async def refresh_metadata(name: str, changes: dict[str, dict]) -> None:
+    """Keep existing vectors when only citation or source metadata changed."""
+    def run(client: ClientAPI) -> None:
+        collection = client.get_collection(name)
+        ids = list(changes)
+        step = client.get_max_batch_size()
+        for start in range(0, len(ids), step):
+            batch = ids[start:start + step]
+            collection.update(ids=batch, metadatas=[changes[key] for key in batch])
+
+    await run_in_threadpool(_call_chroma, run)
 
 
 async def upsert_chunks(

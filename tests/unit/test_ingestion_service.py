@@ -135,3 +135,66 @@ def test_non_utf8_markdown_is_skipped_with_a_note(tmp_path):
     source = svc._repo_source(tmp_path, res, None)
     assert [f.file_path for f in source.files] == ["good.md"]
     assert any("bad.md" in n and "UTF-8" in n for n in source.notes)
+
+
+async def test_incremental_sync_recovers_and_scopes_metadata(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    clients = svc.rag_clients
+    old = {}
+    reads = AsyncMock(return_value=old)
+    embed = AsyncMock(return_value=[[1.0]])
+    write = AsyncMock()
+    update = AsyncMock()
+    delete = AsyncMock()
+    for name, fn in [("resource_metadata", reads), ("embed", embed), ("upsert_chunks", write),
+                     ("refresh_metadata", update), ("delete_ids", delete)]:
+        monkeypatch.setattr(clients, name, fn)
+    p = profile()
+    p.chunking = {**CHUNKING, "web": {"method": "semantic", "max_size": 20}}
+    source = svc._web_source(resource(), HTML)
+    source.files[0].units = source.files[0].units[:1]
+    built = AsyncMock(return_value=[svc.BuiltChunk("a", "answer", "question", {"resource_id": 5})])
+    monkeypatch.setattr(svc, "build_chunks", built)
+    assert await svc._sync_profile(resource(), p, source) == 1
+    reads.assert_awaited_once_with("c2-p", 5)
+    old["a"] = write.await_args.args[4][0].copy()
+    assert await svc._sync_profile(resource(), p, source) == 1
+    assert built.await_count == embed.await_count == write.await_count == 1
+
+    old["extra"] = {}
+    await svc._sync_profile(resource(), p, source)
+    assert built.await_count == 2
+    delete.assert_awaited_once_with("c2-p", ["extra"])
+    assert embed.await_count == 1
+    built.return_value[0].metadata["line_start"] = 9
+    source.commit_sha = "revision"
+    await svc._sync_profile(resource(), p, source)
+    assert update.await_args.args[1]["a"]["line_start"] == 9
+    assert embed.await_count == 1
+    p.embedding_model = "another"
+    embed.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        await svc._sync_profile(resource(), p, source)
+    assert delete.await_count == 2 and write.await_count == 1
+    embed.side_effect = None
+    await svc._sync_profile(resource(), p, source)
+    assert write.await_count == 2
+
+
+async def test_changed_answers_and_legacy_rows_refresh(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    embed = AsyncMock(return_value=[[1.0]])
+    write = AsyncMock()
+    monkeypatch.setattr(svc.rag_clients, "embed", embed)
+    monkeypatch.setattr(svc.rag_clients, "upsert_chunks", write)
+    chunk = svc.BuiltChunk("qa:1", "old answer", "question", {})
+    await svc._write_chunks(profile(), [chunk], {"qa:1": {}})
+    old = {chunk.id: chunk.metadata.copy()}
+    await svc._write_chunks(profile(), [chunk], old)
+    assert write.await_count == 1
+    chunk.text = "new answer"
+    await svc._write_chunks(profile(), [chunk], old)
+    assert write.await_args.args[3] == ["new answer"]
+    assert write.await_count == 2
