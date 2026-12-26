@@ -35,6 +35,7 @@ from ..models.rag import (
 )
 from ..schemas.rag import (
     AiAnswerScheduled,
+    CompareBatch,
     CompareRequest,
     CompareResponse,
     IngestionOut,
@@ -55,7 +56,7 @@ from ..services.rag_defaults import (
     EMBEDDING_MODELS,
     GENERATION_MODELS,
 )
-from ..services.rag_pipeline import run_pipeline
+from ..services.rag_pipeline import PipelineResult, run_variants
 from ..services.url_safety import (
     UnsafeUrlError,
     check_fetch_url,
@@ -122,27 +123,41 @@ async def compare(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     """Run the pipeline with the request's settings. Writes nothing."""
+    profile = await _compare_profile(db, course_id, body.ingestion_profile)
+    results = await run_variants(course_id, profile, body.question, [body])
+    return _compare_response(results[0])
+
+
+@router.post("/courses/{course_id}/rag/compare-batch", response_model=list[CompareResponse])
+async def compare_batch(
+    course_id: int,
+    body: CompareBatch,
+    _: Annotated[CourseMember, Depends(require_course_staff)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    profile = await _compare_profile(db, course_id, body.ingestion_profile)
+    results = await run_variants(course_id, profile, body.question, body.variants)
+    return [_compare_response(result) for result in results]
+
+
+async def _compare_profile(db: AsyncSession, course_id: int, name: str) -> IngestionProfile:
     profile = await db.scalar(
         select(IngestionProfile).where(
             IngestionProfile.course_id == course_id,
-            IngestionProfile.name == body.ingestion_profile,
+            IngestionProfile.name == name,
         )
     )
     if profile is None:
-        raise NotFoundError(f"Profile '{body.ingestion_profile}' not found")
+        raise NotFoundError(f"Profile '{name}' not found")
     # Detach the profile so the rollback doesn't expire it, then end the read
     # transaction: no MySQL transaction stays open during embedding or generation.
     db.expunge(profile)
     await db.rollback()
 
-    result = await run_pipeline(
-        course_id,
-        profile,
-        body.question,
-        body.similarity_threshold,
-        body.system_prompt,
-        body.generation_model,
-    )
+    return profile
+
+
+def _compare_response(result: PipelineResult) -> CompareResponse:
     return CompareResponse(
         matched=result.matched,
         retrieved_chunks=[

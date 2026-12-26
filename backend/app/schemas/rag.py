@@ -163,13 +163,25 @@ class SettingsOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class CompareRequest(BaseModel):
+class CompareVariant(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    question: str = Field(..., min_length=1, max_length=2000)
-    ingestion_profile: str = Field(..., min_length=1, max_length=40)
     similarity_threshold: float = Field(..., ge=0.0, le=1.0)
     system_prompt: str = Field(..., min_length=1, max_length=10000)
     generation_model: str = Field(..., min_length=1, max_length=100)
+
+
+class CompareInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(..., min_length=1, max_length=2000)
+    ingestion_profile: str = Field(..., min_length=1, max_length=40)
+
+
+class CompareRequest(CompareInput, CompareVariant):
+    pass
+
+
+class CompareBatch(CompareInput):
+    variants: list[CompareVariant] = Field(min_length=1, max_length=7)
 
 
 class RetrievedChunk(BaseModel):

@@ -247,3 +247,24 @@ def test_cpu_percent_between():
     t1 = CpuTimes(40.0, 20.0, 120.0, 20.0)  # +40 busy, +60 idle/iowait
     assert rag_pipeline.cpu_percent_between(t0, t1) == 40.0
     assert rag_pipeline.cpu_percent_between(t0, t0) == 0.0
+
+
+async def test_variants_share_only_raw_retrieval_within_one_request(services):
+    from app.schemas.rag import CompareVariant
+
+    variants = [
+        CompareVariant(similarity_threshold=t, system_prompt=p, generation_model=MODEL)
+        for t, p in [(0.7, "strict"), (0.4, "lenient"), (0.95, "skip")]
+    ]
+    services.candidates = [chunk(0.8), chunk(0.5)]
+    results = await rag_pipeline.run_variants(7, PROFILE, "Q", variants)
+    assert [len(r.chunks) for r in results] == [1, 2, 0]
+    assert [c[0] for c in services.calls] == ["embed", "query", "chat", "chat"]
+    assert [c[2] for c in services.calls if c[0] == "chat"] == ["strict", "lenient"]
+    services.candidates = []
+    for course in (7, 8):
+        results = await rag_pipeline.run_variants(course, PROFILE, "Q", variants)
+        assert not any(r.matched for r in results)
+    assert [c[1] for c in services.calls if c[0] == "query"] == [
+        "c7-sliding-window", "c7-sliding-window", "c8-sliding-window"
+    ]

@@ -68,3 +68,13 @@ HARNESS_BASE_URL=http://<host> HARNESS_ADMIN_PASSWORD='<admin password>' \
 
 The deployment needs its own copy of everything the comparison uses: the ingested profiles and
 an OpenAI key.
+
+### Shared retrieval
+
+The harness groups up to seven variants of one question and profile into
+a staff-only `compare-batch` request. Each request reads the current course
+index once. It applies thresholds and prompt budgets separately and generates
+each matched answer independently. Embedding and lookup times describe the
+same shared work in each row. Individual wall times are null for those rows.
+Set `HARNESS_INDEPENDENT=1` to time every configuration separately. Both modes
+use paid services when pointed at an enabled server.

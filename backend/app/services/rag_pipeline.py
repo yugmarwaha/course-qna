@@ -17,6 +17,7 @@ import psutil
 from ..common.exceptions import ConflictError, ModelNotAvailableError
 from ..config import settings
 from ..models.rag import IngestionProfile
+from ..schemas.rag import CompareVariant
 from . import rag_clients
 from .rag_defaults import EMBEDDING_MODELS, GENERATION_MODELS
 
@@ -126,12 +127,17 @@ async def run_pipeline(
     system_prompt: str,
     generation_model: str,
 ) -> PipelineResult:
-    """Never falls back to another model.
+    variant = CompareVariant(
+        similarity_threshold=threshold, system_prompt=system_prompt,
+        generation_model=generation_model,
+    )
+    return (await run_variants(course_id, profile, question, [variant]))[0]
 
-    Raises ConflictError (409) for a missing or empty collection,
-    ModelNotAvailableError (422) for a model that isn't available and
-    ServiceUnavailableError (503) for a missing key or a failed service.
-    """
+
+async def run_variants(
+    course_id: int, profile: IngestionProfile, question: str, variants: list[CompareVariant]
+) -> list[PipelineResult]:
+    """One retrieval snapshot per request. Each variant gets its own context budget."""
     t0 = psutil.cpu_times()
 
     name = rag_clients.collection_name(course_id, profile.name)
@@ -140,10 +146,11 @@ async def run_pipeline(
         raise ConflictError(f"Profile '{profile.name}' has no ingested content")
 
     # These checks need no network, so nothing reaches OpenAI for a bad request.
-    if generation_model not in GENERATION_MODELS:
-        raise ModelNotAvailableError(
-            f"Generation model '{generation_model}' is not available"
-        )
+    for variant in variants:
+        if variant.generation_model not in GENERATION_MODELS:
+            raise ModelNotAvailableError(
+                f"Generation model '{variant.generation_model}' is not available"
+            )
     if profile.embedding_model not in EMBEDDING_MODELS:
         raise ModelNotAvailableError(
             f"Embedding model '{profile.embedding_model}' is not available"
@@ -164,6 +171,25 @@ async def run_pipeline(
     )
     retrieval_time_ms = _ms_since(start)
 
+    results = []
+    for variant in variants:
+        result = await _generate(question, candidates, variant)
+        result.metrics.update(
+            embedding_time_ms=embedding_time_ms,
+            retrieval_time_ms=retrieval_time_ms,
+            cpu_percent=cpu_percent_between(t0, psutil.cpu_times()),
+        )
+        results.append(result)
+        t0 = psutil.cpu_times()
+    return results
+
+
+async def _generate(
+    question: str, candidates: list[dict], variant: CompareVariant
+) -> PipelineResult:
+    threshold = variant.similarity_threshold
+    system_prompt = variant.system_prompt
+    generation_model = variant.generation_model
     # A negative score is never kept, even at threshold 0.
     kept = [c for c in candidates if c["similarity_score"] >= max(threshold, 0.0)]
     answer = None
@@ -183,11 +209,6 @@ async def run_pipeline(
         chunks=kept,
         answer=answer,
         refused=refused,
-        metrics={
-            "embedding_time_ms": embedding_time_ms,
-            "retrieval_time_ms": retrieval_time_ms,
-            "generation_time_ms": generation_time_ms,
-            "cpu_percent": cpu_percent_between(t0, psutil.cpu_times()),
-        },
+        metrics={"generation_time_ms": generation_time_ms},
         top_score=candidates[0]["similarity_score"] if candidates else None,
     )

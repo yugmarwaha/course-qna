@@ -4,7 +4,7 @@ RAG configuration comparison harness.
 
 Runs every question in ground_truth.json against a baseline configuration,
 then against each one-axis comparison in configs.json, via the staff dry-run
-endpoint POST /api/courses/{course_id}/rag/compare, and writes a structured
+endpoints /rag/compare-batch or /rag/compare (HARNESS_INDEPENDENT=1), and writes a structured
 report (report.json and report.md) for comparing the two sides.
 
 This is a controlled, one-factor-at-a-time (OFAT) evaluation, not a full
@@ -166,20 +166,36 @@ def retrieval_hit(expected_source: str | None, retrieved_chunks: list[dict]) -> 
     return any(expected_source in (chunk.get("source_url") or "") for chunk in retrieved_chunks)
 
 
-def run_one(client: httpx.Client, course_id: int, question: dict, label: str, config: dict) -> dict:
-    body = {
-        "question": question["question"],
-        "ingestion_profile": config["ingestion_profile"],
-        "similarity_threshold": config["similarity_threshold"],
-        "system_prompt": config["system_prompt"],
-        "generation_model": config["generation_model"],
-    }
-    started = time.perf_counter()
-    resp = client.post(f"{BASE_URL}/api/courses/{course_id}/rag/compare", json=body, timeout=180)
-    wall_ms = (time.perf_counter() - started) * 1000
-    resp.raise_for_status()
-    result = resp.json()
+def grouped_runs(runs, independent):
+    groups = {}
+    for label, config in runs:
+        groups.setdefault(config["ingestion_profile"], []).append((label, config))
+    size = 1 if independent else 7
+    return [group[i:i + size] for group in groups.values() for i in range(0, len(group), size)]
 
+
+def run_group(client, course_id, question, group):
+    profile = group[0][1]["ingestion_profile"]
+    body = {"question": question["question"], "ingestion_profile": profile}
+    variants = [
+        {k: cfg[k] for k in OVERRIDABLE_FIELDS if k != "ingestion_profile"}
+        for _, cfg in group
+    ]
+    batch = len(group) > 1
+    body.update({"variants": variants} if batch else variants[0])
+    endpoint = "compare-batch" if batch else "compare"
+    started = time.perf_counter()
+    resp = client.post(f"{BASE_URL}/api/courses/{course_id}/rag/{endpoint}", json=body, timeout=290)
+    elapsed = round((time.perf_counter() - started) * 1000, 1)
+    resp.raise_for_status()
+    results = resp.json() if batch else [resp.json()]
+    return [
+        score(question, label, cfg, result, None if batch else elapsed)
+        for (label, cfg), result in zip(group, results, strict=True)
+    ]
+
+
+def score(question, label, config, result, wall_ms):
     expects_no_match = question["resource_type"] == "no_match"
     matched = result.get("matched", False)
 
@@ -195,7 +211,7 @@ def run_one(client: httpx.Client, course_id: int, question: dict, label: str, co
         "expected_answer": question.get("expected_answer"),
         "retrieved_chunks": result.get("retrieved_chunks", []),
         "metrics": result.get("metrics", {}),
-        "wall_clock_ms": round(wall_ms, 1),
+        "wall_clock_ms": wall_ms,
     }
 
 
@@ -219,7 +235,10 @@ def summarize(results: list[dict]) -> dict:
                 if no_match_rows
                 else None
             ),
-            "avg_wall_clock_ms": round(sum(r["wall_clock_ms"] for r in rows) / len(rows), 1),
+            "avg_wall_clock_ms": (
+                round(sum(r["wall_clock_ms"] for r in rows) / len(rows), 1)
+                if all(r["wall_clock_ms"] is not None for r in rows) else None
+            ),
             "avg_generation_time_ms": round(
                 sum(r["metrics"].get("generation_time_ms", 0) for r in rows) / len(rows), 1
             ),
@@ -243,7 +262,7 @@ def write_markdown_report(results: list[dict], summary: dict) -> None:
         prompt_preview = (cfg["system_prompt"][:40] + "…") if len(cfg["system_prompt"]) > 40 else cfg["system_prompt"]
         lines.append(
             f"| {label} | {cfg['ingestion_profile']} | {cfg['similarity_threshold']} | {prompt_preview} "
-            f"| {cfg['generation_model']} | {hit} | {nomatch} | {s['avg_wall_clock_ms']} "
+            f"| {cfg['generation_model']} | {hit} | {nomatch} | {s['avg_wall_clock_ms'] if s['avg_wall_clock_ms'] is not None else 'shared'} "
             f"| {s['avg_generation_time_ms']} | {s['avg_cpu_percent']} |"
         )
 
@@ -267,10 +286,11 @@ def main() -> None:
     course_id = configs_doc["course_id"]
     runs = resolve_runs(configs_doc["baseline"], configs_doc["comparisons"])
 
+    groups = grouped_runs(runs, OVERRIDES.get("INDEPENDENT") == "1")
     total_calls = len(runs) * len(ground_truth["questions"])
     print(
         f"\n{AR} RAG comparison harness — baseline + {len(runs) - 1} one-axis comparison(s) x "
-        f"{len(ground_truth['questions'])} question(s) = {total_calls} calls\n"
+        f"{len(ground_truth['questions'])} question(s) = {total_calls} results\n"
     )
 
     with httpx.Client(timeout=15) as client:
@@ -278,13 +298,12 @@ def main() -> None:
         client.headers["Authorization"] = f"Bearer {token}"
 
         results = []
-        for label, config in runs:
-            print(f"{AR} {label}")
+        for group in groups:
             for question in ground_truth["questions"]:
-                result = run_one(client, course_id, question, label, config)
-                status = G if (result["retrieval_hit"] or result["no_match_correct"]) else X
-                print(f"  {status} {question['id']}: {question['question'][:60]}")
-                results.append(result)
+                for result in run_group(client, course_id, question, group):
+                    status = G if (result["retrieval_hit"] or result["no_match_correct"]) else X
+                    print(f"  {status} {result['label']} {question['id']}")
+                    results.append(result)
 
     summary = summarize(results)
     REPORT_JSON_PATH.write_text(json.dumps({"results": results, "summary": summary}, indent=2))
