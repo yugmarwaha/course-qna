@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import structlog
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -220,7 +221,10 @@ async def get_question(db: AsyncSession, course_id: int, question_id: int) -> Qu
 
 async def create_question(
     db: AsyncSession, course_id: int, author: User, data: QuestionCreate
-) -> Question:
+) -> tuple[Question, bool]:
+    """Return the thread and whether this request won the insert."""
+    author_id = author.id
+    key = data.submission_id.hex if data.submission_id else None
     if data.category_ids:
         result = await db.execute(
             select(Category.id).where(
@@ -236,19 +240,43 @@ async def create_question(
 
     question = Question(
         course_id=course_id,
-        author_user_id=author.id,
+        author_user_id=author_id,
+        submission_id=key,
         title=data.title,
         body=data.body,
     )
     db.add(question)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        if key is None:
+            raise
+        # Start a fresh snapshot after the winning transaction commits.
+        # Rollback expires ORM attributes, so use the saved scalar author ID.
+        await db.rollback()
+        existing_id = await db.scalar(
+            select(Question.id).where(
+                Question.course_id == course_id,
+                Question.author_user_id == author_id,
+                Question.submission_id == key,
+            )
+        )
+        if existing_id is None:
+            raise
+        existing = await _get_question(db, course_id, existing_id)
+        if (
+            existing.title != data.title or existing.body != data.body
+            or {link.category_id for link in existing.category_links} != set(data.category_ids)
+        ):
+            raise ConflictError("Submission ID already used for a different question")
+        return existing, False
 
-    for category_id in data.category_ids:
+    for category_id in dict.fromkeys(data.category_ids):
         db.add(QuestionCategory(question_id=question.id, category_id=category_id))
 
     await db.flush()
     logger.info("question_created", question_id=question.id, course_id=course_id)
-    return await _get_question(db, course_id, question.id)
+    return await _get_question(db, course_id, question.id), True
 
 
 # ---------------------------------------------------------------------------

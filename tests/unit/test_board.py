@@ -49,3 +49,38 @@ async def test_board_aggregates_without_loading_replies(board):
     assert filtered == rows[1:]
     assert {c.id for c in filtered[0]["categories"]} == {1, 2}
     assert not await list_questions(db, 1, 2, "OPEN")
+
+
+async def test_retries_are_scoped_to_submission_author_and_course(board):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.common.exceptions import ConflictError
+    from app.schemas.qa import QuestionCreate
+    from app.services.qa_service import create_question
+
+    db = AsyncMock()
+    db.add = board.add
+    for name in ("execute", "scalar", "flush", "rollback"):
+        getattr(db, name).side_effect = getattr(board, name)
+    board.add(User(id="v", username="other"))
+    board.add(Category(id=3, name="topic", course_id=2))
+    board.commit()
+    data = QuestionCreate(title="question", body="body", category_ids=[1, 2], submission_id=uuid4())
+
+    async def submit(body, author="u", course=1):
+        thread, created = await create_question(db, course, SimpleNamespace(id=author), body)
+        result = thread.id, created
+        board.commit()
+        return result
+
+    first, created = await submit(data)
+    assert created
+    assert await submit(data.model_copy(update={"category_ids": [2, 1]})) == (first, False)
+    with pytest.raises(ConflictError):
+        await submit(data.model_copy(update={"body": "different"}))
+    assert (await submit(data, author="v"))[1]
+    assert (await submit(data.model_copy(update={"category_ids": [3]}), course=2))[1]
+    assert (await submit(data.model_copy(update={"submission_id": uuid4()})))[1]
+    legacy = data.model_copy(update={"submission_id": None})
+    assert await submit(legacy) != await submit(legacy)

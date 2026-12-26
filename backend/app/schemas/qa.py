@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -39,6 +40,7 @@ class QuestionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(..., min_length=1, max_length=255)
     body: str = Field(..., min_length=1, max_length=10000)
+    submission_id: UUID | None = None
     category_ids: list[int] = Field(..., min_length=1)
 
 

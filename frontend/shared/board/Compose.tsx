@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useMatch, useNavigate } from 'react-router-dom';
 import { useCourse } from '../lib/course';
 import type { QuestionDetail } from '../lib/types';
@@ -20,6 +20,7 @@ export default function Compose() {
   const [body, setBody] = useState('');
   const [picked, setPicked] = useState<number[]>([]);
   const [error, setError] = useState('');
+  const submission = useRef<{ payload: string; id: string }>();
   const [busy, setBusy] = useState(false);
 
   const similar = useMemo(() => similarQuestions(title, questions ?? []), [title, questions]);
@@ -31,10 +32,18 @@ export default function Compose() {
     setBusy(true);
     setError('');
     try {
+      const draft = { title: title.trim(), body, category_ids: picked };
+      const payload = JSON.stringify([courseId, draft]);
+      // A lost response may follow a successful commit. Retry that draft with
+      // the same ID. Edits and newly mounted composers get independent IDs.
+      if (submission.current?.payload !== payload) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        submission.current = { payload, id };
+      }
       const question = await api.post<QuestionDetail>(`/courses/${courseId}/questions`, {
-        title: title.trim(),
-        body,
-        category_ids: picked,
+        ...draft,
+        submission_id: submission.current.id,
       });
       void refresh();
       navigate(`/questions/${question.id}`, { replace: onPurpose });

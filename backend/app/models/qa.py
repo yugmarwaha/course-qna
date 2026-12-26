@@ -51,7 +51,12 @@ class Question(Base):
     """The root of a Q&A thread: a student's question plus every reply."""
 
     __tablename__ = "questions"
-    __table_args__ = (Index("ix_questions_course_status", "course_id", "status"),)
+    __table_args__ = (
+        Index("ix_questions_course_status", "course_id", "status"),
+        UniqueConstraint("course_id", "author_user_id", "submission_id", name="uq_question_submission"),
+    )
+
+    submission_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     course_id: Mapped[int] = mapped_column(

@@ -106,3 +106,12 @@ Under `/courses/{course_id}/rag`: `embedding-models` and `generation-models` (th
 An ID from another course gets 404. Sync and the AI answer retry get 503 when the backend has no
 OpenAI key. Sync endpoints only set rows to `PENDING` and schedule
 `ingestion_service.ingest_task`; the task does the work. URL checks live in `services/url_safety.py`.
+
+### Retrying question creation
+
+Apply Alembic revision 003 before using the new backend. A question may
+include a UUID `submission_id`. The composer reuses it when retrying an
+unchanged draft in the same form. The database scopes it to the course
+and author. A replay returns the original thread without scheduling another
+AI job. Reusing the ID with different content returns 409. A new form or
+a request without an ID creates a separate question even for identical text.

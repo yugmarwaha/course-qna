@@ -157,7 +157,9 @@ async def create_question(
     db: Annotated[AsyncSession, Depends(get_db)],
     background_tasks: BackgroundTasks,
 ):
-    question = await qa_service.create_question(db, course_id, member.user, body)
+    question, created = await qa_service.create_question(db, course_id, member.user, body)
+    if not created:
+        return qa_service.serialize_question_detail(question)
     await db.commit()
     # After the commit, so the task's own session can see the question. The
     # task itself checks whether RAG is enabled for the course.
