@@ -234,3 +234,11 @@ without embedding. Complete unchanged semantic sources also skip sentence
 splitting. Bump the fingerprint versions when changing preprocessing rules.
 Embedding finishes before writes and stale IDs are removed last. Partial writes
 can still occur, so retries inspect the stored rows again.
+
+### Posting unsupported replies
+
+The automatic posting filter also recognizes short passive refusals such
+as “The fee is not stated in the materials.” It examines the first sentence
+so an otherwise useful answer can mention missing details later. This is
+a wording heuristic. It cannot check facts or detect confident inventions.
+The comparison endpoint keeps the original output available for review.

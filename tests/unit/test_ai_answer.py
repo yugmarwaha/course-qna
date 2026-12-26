@@ -157,3 +157,26 @@ async def test_task_posts_only_real_answers(monkeypatch, answer, refused, posted
     await ai_answer_service.answer_question_task(1, 2)
 
     assert posts == ([answer] if posted else [])
+
+
+@pytest.mark.parametrize("answer", [
+    "The average ping latency isn't given.",
+    "That price isn't in the supplied material.",
+    "The setup guide is silent on that.",
+    "The instructor's laptop is not specified.",
+    "The fee is not stated in these documents.",
+    "The lecture notes do not mention sports.",
+])
+def test_missing_detail_stays_off_board(answer):
+    assert is_refusal(answer)
+
+
+@pytest.mark.parametrize("answer", [
+    "The code is not specified by the client, because the server assigns it.",
+    "The team guide doesn't permit force pushes.",
+    "The deadline is Friday. The syllabus does not mention exceptions.",
+    "A field that isn't provided defaults to zero.",
+    "The policy is silent on weekends, but the deadline is Monday.",
+])
+def test_preserve_substantive_answers(answer):
+    assert not is_refusal(answer)

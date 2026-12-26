@@ -49,10 +49,21 @@ REFUSAL_PHRASES = (
 # The verbs are about what a text contains, so "the syllabus doesn't allow late work"
 # is an answer.
 SOURCE_LACKS_ANSWER = re.compile(
-    r"\b(?:context|information|materials?|syllabus|schedule|excerpts?|documents?|sources?)"
+    r"\b(?:context|information|materials?|syllabus|schedule|notes?|guides?|excerpts?|documents?|sources?)"
     r" (?:do|does)(?: not|n't)"
     r" (?:say|state|include|contain|specify|explain|provide|mention|identify|address"
     r"|cover|describe|indicate|list|give|clarify)\b"
+)
+# Require a complete absence statement. A qualification such as
+# "not specified by the client" can be a substantive technical answer.
+MISSING_DETAIL = re.compile(
+    r"\b(?:is|are)(?: not|n't)"
+    r"(?: (?:given|listed|provided|specified|stated|mentioned|documented))?"
+    r" (?:in|by|from) (?:the |these |our )?(?:provided |supplied |course )*"
+    r"(?:context|materials?|sources?|notes?|documents?|syllabus|schedule|guides?)$"
+    r"|\b(?:is|are)(?: not|n't) (?:given|listed|specified|stated|mentioned|documented)$"
+    r"|\b(?:guides?|sources?|notes?|materials?|documents?|syllabus|schedule|context)"
+    r" (?:is|are) silent (?:on|about) [^,;]+$"
 )
 REFUSAL_MAX_WORDS = 40
 # A sentence ends at a newline, or at `.`, `!` or `?` followed by whitespace and
@@ -73,6 +84,7 @@ def is_refusal(answer: str) -> bool:
     return len(answer.split()) < REFUSAL_MAX_WORDS and (
         any(phrase in first_sentence for phrase in REFUSAL_PHRASES)
         or SOURCE_LACKS_ANSWER.search(first_sentence) is not None
+        or MISSING_DETAIL.search(first_sentence.strip()) is not None
     )
 
 
