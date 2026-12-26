@@ -72,7 +72,9 @@ The synced material and the questions go to OpenAI. Everything else stays on you
 
 ```bash
 npm run dev                                 # the apps on ports 5173, 5174 and 5175
-cd tests/unit && pytest                     # needs no stack
+python scripts/check.py                     # unit tests and all three builds in parallel
+python scripts/check.py --serial            # same checks on a smaller machine
+python -m pytest tests/unit                 # unit tests only
 python -m pytest tests/integration/ -q      # needs the stack; with a key it costs a few cents
 ```
 
